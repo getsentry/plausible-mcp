@@ -75,7 +75,7 @@ export function createServer(config: ServerConfig): McpServer {
     new McpServer(
       {
         name: "plausible-mcp",
-        version: "0.14.0",
+        version: "0.14.1",
       },
       {
         instructions: SERVER_INSTRUCTIONS,
