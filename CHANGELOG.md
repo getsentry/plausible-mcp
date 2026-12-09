@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.14.1
+
+### Documentation 📚
+
+- Point clients that can't send headers to Plausible's official MCP server by @sergical in [#102](https://github.com/getsentry/plausible-mcp/pull/102)
+
+### Internal Changes 🔧
+
+- (deps) Bump the minor-and-patch group across 1 directory with 14 updates by @dependabot in [#101](https://github.com/getsentry/plausible-mcp/pull/101)
+
 ## 0.14.0
 
 ### New Features ✨
