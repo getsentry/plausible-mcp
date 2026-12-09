@@ -8,6 +8,8 @@ Built for teams that want to ask questions like:
 - "What's the signup conversion rate on /blog this month?"
 - "How does this week's bounce rate compare to last week?"
 
+> **Only need ad-hoc questions in claude.ai, ChatGPT or another client that can't send request headers?** Use [Plausible's official MCP server](https://plausible.io/docs/mcp) at `https://plausible.io/mcp`. It signs in with OAuth, needs no API key and works on every Plausible plan. It offers a raw Stats API query tool and a site list. Use this server for the ready-made comparison and conversion tools, charts in MCP Apps clients, and local STDIO.
+
 ## Tools
 
 | Tool                | Description                                                                                                                                                                                                              |
@@ -66,7 +68,7 @@ A hosted instance is available at **`https://plausible-mcp.sentry.dev`**.
 
 **With your own Plausible API key** (any user):
 
-The `/mcp` endpoint authenticates with a [Plausible Stats API key](https://plausible.io/docs/stats-api), sent as `Authorization: Bearer <key>`. Plausible has no OAuth sign-in, so the client must send that header. Without it, the server returns 401.
+The `/mcp` endpoint authenticates with a [Plausible Stats API key](https://plausible.io/docs/stats-api), sent as `Authorization: Bearer <key>`. The client must send that header. Without it, the server returns 401. Plausible's OAuth tokens only work with [their own MCP server](https://plausible.io/docs/mcp), not with the Stats API this server calls, so this server can't offer OAuth sign-in.
 
 **Claude Code:**
 
@@ -109,7 +111,7 @@ Add a custom connector under Customize → Connectors with:
 
 > Request headers are in beta for a limited set of organizations. On Team and Enterprise plans, an Owner adds the connector and everyone in the organization queries with that one key. See [Claude's connector docs](https://claude.com/docs/connectors/custom/add-unlisted#authenticate-with-request-headers).
 
-If the dialog has no **Request headers** section, Claude cannot send the key, so claude.ai cannot use `/mcp`. In Claude Desktop, bridge to the hosted server with [`mcp-remote`](https://www.npmjs.com/package/mcp-remote) in `claude_desktop_config.json` instead, or run the server [locally](#local-stdio):
+If the dialog has no **Request headers** section, Claude cannot send the key, so claude.ai cannot use `/mcp`. Add [Plausible's official server](https://plausible.io/docs/mcp) from the connector directory instead. In Claude Desktop, bridge to the hosted server with [`mcp-remote`](https://www.npmjs.com/package/mcp-remote) in `claude_desktop_config.json` instead, or run the server [locally](#local-stdio):
 
 ```json
 {

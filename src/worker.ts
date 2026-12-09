@@ -385,7 +385,7 @@ async function handleDirectMcp(request: Request, env: Env): Promise<Response> {
 
   if (!apiKey) {
     return bearerAuthError(
-      "Missing or malformed Authorization header. Pass your Plausible API key as `Bearer <key>`.",
+      "Missing or malformed Authorization header. Pass your Plausible API key as `Bearer <key>`. If your client can't send request headers, use Plausible's official MCP server at https://plausible.io/mcp, which signs in with OAuth.",
       "invalid_request",
     );
   }
