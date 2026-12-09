@@ -198,12 +198,15 @@ describe("isMcpClientRejection", () => {
 });
 
 describe("errorDropReason", () => {
-  it("drops the expected MCP 406 raised for a GET without SSE support", () => {
+  it.each([
+    ["GET", "Not Acceptable: Client must accept text/event-stream"],
+    ["POST", "Not Acceptable: Client must accept both application/json and text/event-stream"],
+  ])("drops the expected MCP 406 raised for a %s with a missing Accept type", (_method, value) => {
     const event: ErrorEventLike = {
       exception: {
         values: [
           {
-            value: "Not Acceptable: Client must accept text/event-stream",
+            value,
             mechanism: {
               type: "auto.ai.mcp_server",
               data: { error_type: "transport" },
@@ -213,7 +216,7 @@ describe("errorDropReason", () => {
       },
     };
 
-    expect(errorDropReason(event)).toBe("mcp-get-without-sse-accept");
+    expect(errorDropReason(event)).toBe("mcp-missing-accept");
   });
 
   it("drops the parse errors the MCP transport reports for malformed POST bodies", () => {

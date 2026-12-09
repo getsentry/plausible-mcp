@@ -196,8 +196,9 @@ type SentryException = NonNullable<NonNullable<Event["exception"]>["values"]>[nu
 
 /**
  * Drop expected protocol rejections that the MCP SDK reports through its error hook.
- * The transport already answers these itself (406 for GET without SSE support, 400
- * with a JSON-RPC -32700 for an unparseable POST body — scanners and curl probes),
+ * The transport already answers these itself (406 for a GET or POST whose Accept
+ * header leaves out a type the transport needs, 400 with a JSON-RPC -32700 for an
+ * unparseable POST body — scanners and curl probes),
  * and both responses are still counted by `app.server.response`; neither is an
  * application exception that needs an issue in Sentry.
  *
@@ -213,6 +214,11 @@ export function errorDropReason(event: ErrorEventLike): string | null {
   return null;
 }
 
+const NOT_ACCEPTABLE_MESSAGES = new Set([
+  "Not Acceptable: Client must accept text/event-stream",
+  "Not Acceptable: Client must accept both application/json and text/event-stream",
+]);
+
 const PARSE_ERROR_MESSAGES = new Set([
   "Parse error: Invalid JSON",
   "Parse error: Invalid JSON-RPC message",
@@ -221,11 +227,10 @@ const PARSE_ERROR_MESSAGES = new Set([
 function mcpTransportDropReason(exception: SentryException): string | null {
   if (exception.mechanism?.type !== "auto.ai.mcp_server") return null;
   const fromTransport = exception.mechanism.data?.["error_type"] === "transport";
-  if (exception.value === "Not Acceptable: Client must accept text/event-stream" && fromTransport) {
-    return "mcp-get-without-sse-accept";
-  }
+  const value = exception.value ?? "";
+  if (NOT_ACCEPTABLE_MESSAGES.has(value) && fromTransport) return "mcp-missing-accept";
   const parseError =
-    PARSE_ERROR_MESSAGES.has(exception.value ?? "") ||
+    PARSE_ERROR_MESSAGES.has(value) ||
     (exception.type === "SyntaxError" && fromTransport);
   return parseError ? "mcp-body-parse-error" : null;
 }
