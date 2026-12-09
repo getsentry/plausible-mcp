@@ -213,7 +213,7 @@ describe("errorDropReason", () => {
       },
     };
 
-    expect(errorDropReason(event)).toBe("mcp-get-without-sse-accept");
+    expect(errorDropReason(event)).toBe("mcp-missing-accept");
   });
 
   it("drops the parse errors the MCP transport reports for malformed POST bodies", () => {

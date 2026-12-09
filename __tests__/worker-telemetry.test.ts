@@ -354,4 +354,23 @@ describe("Worker telemetry", () => {
     expect(events.join("\n")).toContain("baseUrl must use HTTPS");
     expect(upstream.envelopes.join("\n")).not.toContain("key-aaaa-1111");
   });
+
+  it("answers 406 without a Sentry issue when a POST does not accept event streams", async () => {
+    const upstream = stubUpstream();
+    const { ctx, pending } = executionContext();
+    const env = { ...WORKER_ENV, SENTRY_DSN: "https://public@sentry.example/1" } satisfies Env;
+    const request = toolsList("/mcp", {
+      Accept: "application/json",
+      Authorization: "Bearer key-aaaa-1111",
+      Host: "test.local",
+    });
+
+    const response = await instrumentedWorker.fetch(request, env, ctx);
+    for (let i = 0; i < pending.length; i++) await pending[i];
+
+    expect(response.status).toBe(406);
+    expect(upstream.envelopes.filter((envelope) => envelope.includes('"type":"event"'))).toEqual(
+      [],
+    );
+  });
 });
