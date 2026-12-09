@@ -369,6 +369,8 @@ describe("Worker telemetry", () => {
     for (let i = 0; i < pending.length; i++) await pending[i];
 
     expect(response.status).toBe(406);
-    expect(upstream.envelopes.join("\n")).not.toContain("Not Acceptable");
+    expect(upstream.envelopes.filter((envelope) => envelope.includes('"type":"event"'))).toEqual(
+      [],
+    );
   });
 });
