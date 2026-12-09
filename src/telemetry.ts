@@ -230,8 +230,7 @@ function mcpTransportDropReason(exception: SentryException): string | null {
   const value = exception.value ?? "";
   if (NOT_ACCEPTABLE_MESSAGES.has(value) && fromTransport) return "mcp-missing-accept";
   const parseError =
-    PARSE_ERROR_MESSAGES.has(value) ||
-    (exception.type === "SyntaxError" && fromTransport);
+    PARSE_ERROR_MESSAGES.has(value) || (exception.type === "SyntaxError" && fromTransport);
   return parseError ? "mcp-body-parse-error" : null;
 }
 

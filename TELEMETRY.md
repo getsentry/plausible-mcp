@@ -139,8 +139,9 @@ Rates:
   dropped protocol requests, including `mcp.method.name` and `app.mcp.request.kind`, so
   uptime, volume, and method dashboards are unaffected.
 - **Errors are separate events** routed through `beforeSend`. Two expected MCP transport
-  rejections are dropped as issue noise: the 406 raised when a GET client does not accept
-  `text/event-stream`, and the parse failure raised when a POST body is not valid JSON-RPC
+  rejections are dropped as issue noise: the 406 raised when a client's Accept header leaves
+  out a type the transport needs (`text/event-stream` on a GET, `application/json` and
+  `text/event-stream` on a POST), and the parse failure raised when a POST body is not valid JSON-RPC
   (scanners and curl probes; the transport already answers 400 itself). The transport reports
   that failure either as a wrapped `Parse error` message or, since MCP SDK 2.1, as the raw
   `SyntaxError` from `JSON.parse`, and both forms are dropped. Both HTTP responses
