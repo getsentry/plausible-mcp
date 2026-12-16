@@ -63,8 +63,8 @@ importers:
         specifier: 7.0.2009
         version: 7.0.2009
       sentry:
-        specifier: ^0.49.0
-        version: 0.49.0
+        specifier: ^4.8.0
+        version: 4.8.0
       tsx:
         specifier: ^4.23.15
         version: 4.23.15
@@ -1069,6 +1069,10 @@ packages:
       webpack:
         optional: true
 
+  '@sentry/cli-sqlite-wasm@0.8.59':
+    resolution: {integrity: sha512-HIRpw5de8VcIpySK4nhkYCQgyGG6uT4LFaSLjExffzNS9Zpm8HJMQj7wzrgku6Y4J2fWFxGJeEE1TmLWpxWXiw==}
+    engines: {node: <22.15}
+
   '@sentry/cloudflare@11.23.0':
     resolution: {integrity: sha512-qQsM/VFTU5gvnFsuhdIf5hX+COUv6ZA6OKiUVef9iI1tS1kh8K9od+mYgJMdv2i8MrAjRfj+mb7vbhfjbHOQ6A==}
     engines: {node: '>=20.19.0 <22.0.0 || >=22.12.0 <23.0.0 || >=23.2.0'}
@@ -1629,6 +1633,9 @@ packages:
       encoding:
         optional: true
 
+  node-sqlite3-wasm@0.8.59:
+    resolution: {integrity: sha512-BsVATSCxLzgpdj6Ey6bZ72MzhkXTCPmb9aVCqyptiwRojo/hzCCoXILoU0SiU7av+iiSyLCTLsCrV96yNUf2/w==}
+
   obug@3.0.0:
     resolution: {integrity: sha512-5vvB5+W7ePv+p3uqxi+RcW1XAzLW0/hxt3/4X4Lc4qHudzOhmBiBwOY6DRob4WnanAEGvNcLjF+KNOufrUoEQw==}
     engines: {node: '>=12.20.0'}
@@ -1749,13 +1756,13 @@ packages:
     engines: {node: '>=10'}
     hasBin: true
 
-  sentry@0.49.0:
-    resolution: {integrity: sha512-9tjS0jTx5FQzhwAGhpcnwvqE0MlQiwJtunsIUNqGkw6E9CBOMbijlamIDUqvZTDtJAveVwa9L5ziP44bOJUzcQ==}
+  sentry@0.50.0:
+    resolution: {integrity: sha512-2BCdoK4xO3mN4c0QTXaMtJBJ9rjL5v1VawaV7Wd605hVWVrpZTipLbjGHEFavS8IliI0W68TGi8CuScbHALPjA==}
     engines: {node: '>=20.0'}
     hasBin: true
 
-  sentry@0.50.0:
-    resolution: {integrity: sha512-2BCdoK4xO3mN4c0QTXaMtJBJ9rjL5v1VawaV7Wd605hVWVrpZTipLbjGHEFavS8IliI0W68TGi8CuScbHALPjA==}
+  sentry@4.8.0:
+    resolution: {integrity: sha512-VN7bXpePTQxafKgrWOXAcVb+PNesMKALIZJyAYHsFkpTx67J05x3KrNt758P5iogaX0t3xhVF/nuom0Zq/OnqQ==}
     engines: {node: '>=20.0'}
     hasBin: true
 
@@ -2538,6 +2545,11 @@ snapshots:
       oxc-parser: 0.152.0
       sentry: 0.50.0
 
+  '@sentry/cli-sqlite-wasm@0.8.59':
+    dependencies:
+      node-sqlite3-wasm: 0.8.59
+    optional: true
+
   '@sentry/cloudflare@11.23.0(@cloudflare/workers-types@5.20261202.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15))(wrangler@4.171.0(@cloudflare/workers-types@5.20261202.1)(@types/node@26.6.11)(vitest@5.1.2))':
     dependencies:
       '@opentelemetry/api': 1.10.0
@@ -3013,6 +3025,9 @@ snapshots:
     dependencies:
       whatwg-url: 5.0.0
 
+  node-sqlite3-wasm@0.8.59:
+    optional: true
+
   obug@3.0.0: {}
 
   openai@7.69.0(undici@7.30.2)(ws@8.23.1)(zod@4.6.7):
@@ -3156,9 +3171,11 @@ snapshots:
 
   semver@7.8.6: {}
 
-  sentry@0.49.0: {}
-
   sentry@0.50.0: {}
+
+  sentry@4.8.0:
+    optionalDependencies:
+      '@sentry/cli-sqlite-wasm': 0.8.59
 
   sharp@0.35.5(@types/node@26.6.11):
     dependencies:
