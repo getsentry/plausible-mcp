@@ -18,14 +18,12 @@ pnpm test:watch    # Watch mode
 pnpm test:coverage # With coverage report
 ```
 
-Tests use [Vitest](https://vitest.dev) with mocked `fetch` — no Plausible account needed to run them.
-
 ## Linting and Formatting
 
 ```bash
 pnpm lint          # Oxlint, with type-aware rules and the anti-slop plugin
 pnpm format        # Format with oxfmt
-pnpm format:check  # What CI runs
+pnpm check         # What CI runs: format:check, lint, typecheck, build and test
 ```
 
 `pnpm lint` runs [Oxlint](https://oxc.rs/docs/guide/usage/linter) with type-aware rules (through `oxlint-tsgolint`), the complexity limits in `.oxlintrc.json`, and the [anti-slop](https://github.com/dmmulroy/anti-slop) rules vendored in `tools/oxlint/anti-slop/`. A finding is a unit to split or a value to parse at its boundary, not a threshold to raise or a rule to turn off. A type assertion needs a `SAFETY:` comment that states the invariant it relies on.
@@ -107,14 +105,13 @@ prints a pre-authed `http://localhost:6274/?...` URL); `inspect:cli` just prints
 
 ## Pull Requests
 
-- Make sure `pnpm lint`, `pnpm format:check` and `pnpm test` pass
-- Make sure `pnpm build` compiles cleanly
+- Make sure `pnpm check` passes
 - Keep PRs focused — one feature or fix per PR
 - Your **PR title becomes the changelog line** for the next release, so write it for a reader (see Releasing below)
 
 ## Releasing
 
-Releases are automated with [craft](https://github.com/getsentry/craft). **Don't bump the version in `package.json` or edit `CHANGELOG.md` by hand** — both are generated.
+Releases are automated with [craft](https://github.com/getsentry/craft). **Don't bump the version in `package.json` or edit `CHANGELOG.md` by hand** — both are generated, and CI fails a PR that changes either.
 
 1. Merge your PR to `main`. The changelog is auto-generated from merged PR titles since the last tag (`.craft.yml` → `changelog.policy: auto`).
 2. A maintainer runs the **Release** workflow (Actions → Release → _Run workflow_) and selects the bump type (`patch` / `minor` / `major`).

@@ -17,6 +17,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # A pull request is checked out as its merge commit; 2 also fetches the base.
+          fetch-depth: 2
+
+      - name: Leave the version and CHANGELOG.md to craft
+        if: github.event_name == 'pull_request'
+        run: |
+          git diff --exit-code HEAD^1 HEAD -- CHANGELOG.md
+          ! git diff HEAD^1 HEAD -- package.json | grep -E '^[+-] *"version"'
+
+      - name: Keep Sentry DSNs out of the repository
+        run: "! git grep -nIE 'https://[0-9a-f]{32}@'"
 
       - uses: pnpm/action-setup@v6
 
@@ -28,22 +40,11 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - run: pnpm format:check
-
-      - run: pnpm lint
-
-      - run: pnpm typecheck
-
-      - run: pnpm build
-
-      - run: pnpm test
-
-      - name: Exercise the built MCP Apps resource and review scenarios
-        run: node evals/ui-review.mjs
+      - run: pnpm check
 
       - run: pnpm exec playwright install --with-deps --only-shell chromium webkit
 
-      - run: pnpm exec playwright test --config evals/playwright.config.mjs
+      - run: pnpm test:ui
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}

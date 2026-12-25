@@ -270,7 +270,7 @@ The `*_name` geography dimensions return human-readable names (e.g. "Canada"); t
 
 ### Filtering
 
-Every query tool accepts `property_filters`, which — despite the name — filters by built-in dimensions as well as custom event properties. Each entry is `{ "property", "operator", "values" }`:
+Every query tool except `query_stats`, which takes native Stats API filters, accepts `property_filters`, which — despite the name — filters by built-in dimensions as well as custom event properties. Each entry is `{ "property", "operator", "values" }`:
 
 - `property` — a built-in dimension (e.g. `visit:channel`, `visit:source`, `event:page`) or a custom property as its bare name (`"plan"` targets `event:props:plan`).
 - `operator` — `is`, `is_not`, `contains`, `contains_not` (default `is`). `event:goal` supports only `is` and `contains`.
@@ -292,6 +292,7 @@ pnpm install
 pnpm build         # TypeScript compilation
 pnpm test          # Run unit + integration tests
 pnpm test:watch    # Watch mode
+pnpm check         # What CI runs: format:check, lint, typecheck, build and test
 ```
 
 ### Testing with MCP Inspector
@@ -326,12 +327,9 @@ src/
 ├── telemetry.ts          # Pure classifiers — route, MCP request kind, client family
 ├── mcp-telemetry.ts      # Records MCP client info onto the active span
 ├── redaction.ts          # Strips PII from Sentry events on the BYOK path
-└── tools/
-    ├── get-timeseries.ts
-    ├── get-breakdown.ts
-    ├── get-conversions.ts
-    ├── compare-periods.ts
-    └── send-feedback.ts
+├── landing.ts            # Installation page the Worker serves at its root
+├── tools/                # One file per tool or tool group
+└── ui/                   # MCP Apps view for interactive results
 ```
 
 `PlausibleClient` has zero MCP dependency and can be used standalone.

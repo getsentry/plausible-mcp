@@ -1,13 +1,7 @@
-# esbuild (tsx + vitest), @sentry/cli, and Wrangler's workerd runtime need
-# post-install scripts to fetch platform binaries; pnpm blocks them by default.
-onlyBuiltDependencies:
-  - "@sentry/cli"
-  - esbuild
-  - workerd
+# esbuild (tsx + vitest) and Wrangler's workerd runtime need post-install scripts
+# to fetch platform binaries; pnpm blocks them by default.
 allowBuilds:
-  "@sentry/cli": true
   esbuild: true
-  core-js-pure: false
   workerd: true
 
 # Force esbuild (transitive via tsx + vitest) to the patched 0.28.1 — earlier

@@ -9,6 +9,10 @@
     "allowJs": true,
     "rootDir": "./src",
     "strict": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "verbatimModuleSyntax": true,
     "skipLibCheck": true,
     "declaration": true,
     "sourceMap": true,
@@ -16,5 +20,5 @@
     "forceConsistentCasingInFileNames": true
   },
   "include": ["src"],
-  "exclude": ["node_modules", "dist", "__tests__", "evals", "src/worker.ts", "src/env.ts"]
+  "exclude": ["src/worker.ts", "src/env.ts"]
 }
