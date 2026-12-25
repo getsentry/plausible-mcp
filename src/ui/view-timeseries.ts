@@ -1,6 +1,4 @@
-// The timeseries line chart and its keyboard and pointer inspection, for the analytics view script.
-// Runs inside the analytics resource, which has no network access. It shares the
-// script scope of view.ts, which inserts it.
+// Shares the script scope of view.ts, which inserts it.
 export const viewTimeseries = String.raw`
   function timeBucket(label, dimension) {
     // Plausible reports wall-clock labels in the site's timezone.

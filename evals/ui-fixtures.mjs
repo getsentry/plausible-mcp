@@ -32,6 +32,29 @@ export const test = base.extend({
   },
 });
 
+export const chooseTool = (page, name) =>
+  page.getByRole("combobox", { name: "Tool", exact: true }).selectOption(name);
+
+/** Deliver a host notification straight to the app, past the preview's controls. */
+export const notifyApp = (page, method, params) =>
+  page.evaluate(
+    (message) => document.querySelector("iframe").contentWindow.postMessage(message, "*"),
+    { jsonrpc: "2.0", method, params },
+  );
+
+/** Serve the built landing page under its own security policy and return its embedded app. */
+export async function openLanding(page) {
+  const { landingHtml, landingSecurityPolicy } = await import("../dist/landing.js");
+  await page.route("https://landing.example.test/", (route) =>
+    route.fulfill({
+      body: landingHtml("https://landing.example.test/mcp"),
+      headers: { "content-type": "text/html", "content-security-policy": landingSecurityPolicy },
+    }),
+  );
+  await page.goto("https://landing.example.test/");
+  return page.frameLocator("iframe").frameLocator('iframe[title="Analytics result"]');
+}
+
 export async function hoverTimeAxis(plot, fraction) {
   const x = await plot
     .locator("line")
@@ -51,7 +74,7 @@ export const toolNames = [
   "compare_periods",
   "send_feedback",
 ];
-export const textSelectors = [
+const textSelectors = [
   "h2",
   ".identity",
   ".context",

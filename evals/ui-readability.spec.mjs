@@ -1,8 +1,10 @@
 import {
+  chooseTool,
   expect,
   expectHostBackground,
   expectHostLightness,
   expectReadableText,
+  openLanding,
   preview,
   screens,
   test,
@@ -30,7 +32,7 @@ for (const colorScheme of ["light", "dark"]) {
         const app = view(page);
         const decoder = await page.context().newPage();
         for (const name of toolNames) {
-          await page.getByRole("combobox", { name: "Tool", exact: true }).selectOption(name);
+          await chooseTool(page, name);
           await expect(app.locator("h2")).not.toHaveText("Analytics");
           const file =
             [browserName, colorScheme + "-device", theme + "-host", host || "default", name].join(
@@ -56,18 +58,7 @@ for (const colorScheme of ["light", "dark"]) {
     }
 
     test("the landing page chart is readable", async ({ page, browserName }) => {
-      const { landingHtml, landingSecurityPolicy } = await import("../dist/landing.js");
-      await page.route("https://landing.example.test/", (route) =>
-        route.fulfill({
-          body: landingHtml("https://landing.example.test/mcp"),
-          headers: {
-            "content-type": "text/html",
-            "content-security-policy": landingSecurityPolicy,
-          },
-        }),
-      );
-      await page.goto("https://landing.example.test/");
-      const app = page.frameLocator("iframe").frameLocator('iframe[title="Analytics result"]');
+      const app = await openLanding(page);
       await expect(app.locator("h2")).toHaveText("Traffic over time");
       const decoder = await page.context().newPage();
       await expectHostBackground(

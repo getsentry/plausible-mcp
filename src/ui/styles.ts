@@ -8,7 +8,7 @@ export const analyticsStyles = String.raw`
   --soft: var(--color-background-secondary, light-dark(#f3f3f3,#292929));
   --accent: var(--color-text-info, light-dark(#4a54c8,#a6acff));
   box-sizing:border-box; overflow:auto; max-width:100%; background:transparent; color:var(--ink);
-  --pad:var(--plausible-content-inset,clamp(14px,2.5vw,22px));
+  --pad:clamp(14px,2.5vw,22px);
   padding:max(var(--pad),var(--safe-top,0px)) max(var(--pad),var(--safe-right,0px)) max(var(--pad),var(--safe-bottom,0px)) max(var(--pad),var(--safe-left,0px));
   font:var(--font-text-md-size,14px)/1.45 var(--font-sans,system-ui,sans-serif); font-variant-numeric:tabular-nums;
 }
@@ -59,7 +59,7 @@ export const analyticsStyles = String.raw`
 #plausible-app .state-message {padding-block:12px;color:var(--sub)}
 #plausible-app code {overflow-wrap:anywhere}
 #plausible-app .day-action {display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;min-height:36px}
-#plausible-app .day-action textarea {width:100%;box-sizing:border-box;min-height:4em;font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--line)}
+#plausible-app .day-action textarea {width:100%;min-height:4em;font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--line)}
 #plausible-app .trend-legend {display:flex;flex-wrap:wrap;gap:4px 16px;color:var(--sub);font-size:var(--font-text-xs-size,12px)}
 #plausible-app .trend-swatch::before {content:"";display:inline-block;width:15px;margin-inline-end:6px;vertical-align:middle;border-top:2px solid var(--accent)}
 #plausible-app .trend-swatch.dashed::before {border-top:2px dashed var(--sub)}

@@ -1,4 +1,5 @@
-// Runs inside the analytics resource, which has no network access.
+// Shares the script scope of view.ts, which inserts it. The resource has no network
+// access, so daily readings go through the host.
 export const comparisonTrend = String.raw`
   const dayMs = 86_400_000;
   let canCallTools = false;

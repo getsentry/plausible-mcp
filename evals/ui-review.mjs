@@ -149,7 +149,7 @@ try {
   ]);
   const resources = await client.listResources();
   const uri = resources.resources.find((r) => r.uri.startsWith("ui://"))?.uri;
-  assert.ok(uri?.startsWith("ui://"));
+  assert.ok(uri);
   for (const tool of tools.filter((t) => t._meta?.ui)) assert.equal(tool._meta.ui.resourceUri, uri);
   const {
     contents: [resource],

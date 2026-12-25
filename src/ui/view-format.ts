@@ -1,6 +1,4 @@
-// Value formatting, DOM helpers and labels for the analytics view script.
-// Runs inside the analytics resource, which has no network access. It shares the
-// script scope of view.ts, which inserts it.
+// Shares the script scope of view.ts, which inserts it.
 export const viewFormatting = String.raw`
   const pageSize = 12;
   const nice = (s) =>
