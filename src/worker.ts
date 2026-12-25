@@ -10,7 +10,7 @@ import {
 import { createServer } from "./server.js";
 import {
   parseAllowedEmailDomains,
-  parseAllowedServiceTokenIds,
+  parseCommaList,
   verifyCloudflareAccessJwt,
 } from "./cf-access.js";
 import { anonymizeEventWithoutEmail, anonymizeSpanWithoutIdentity } from "./redaction.js";
@@ -68,21 +68,12 @@ function bearerAuthError(message: string, error: "invalid_request" | "invalid_to
   return response;
 }
 
-function parseHostnameList(value: string | undefined): string[] {
-  return (
-    value
-      ?.split(",")
-      .map((hostname) => hostname.trim())
-      .filter(Boolean) ?? []
-  );
-}
-
 function mcpRequestValidationResponse(
   request: Request,
   env: Env,
   route: TrackedRoute,
 ): Response | undefined {
-  const allowedHostnames = parseHostnameList(env.MCP_ALLOWED_HOSTNAMES);
+  const allowedHostnames = parseCommaList(env.MCP_ALLOWED_HOSTNAMES);
   if (allowedHostnames.length === 0) {
     return jsonError("Server misconfigured: missing MCP hostname allowlist.", 500);
   }
@@ -94,12 +85,11 @@ function mcpRequestValidationResponse(
   if (!origin) return undefined;
 
   if (route.group === "internal") {
-    return originValidationResponse(request, parseHostnameList(env.MCP_ALLOWED_ORIGIN_HOSTNAMES));
+    return originValidationResponse(request, parseCommaList(env.MCP_ALLOWED_ORIGIN_HOSTNAMES));
   }
 
-  // BYOK has no ambient credentials: callers must explicitly supply their Plausible key,
-  // so valid browser origins remain intentionally open. The helper still rejects opaque
-  // and malformed Origin values.
+  // /mcp has no ambient credentials (each caller sends their own Plausible key), so any
+  // valid browser origin is allowed. The helper still rejects opaque and malformed ones.
   let originHostname = "";
   try {
     originHostname = new URL(origin).hostname;
@@ -156,7 +146,6 @@ const workerMcpHandler = createMcpHandler(
   },
 );
 
-/** Best-effort pathname for a request URL, or null if it doesn't parse. */
 function pathnameOf(url: string | undefined): string | null {
   if (!url) return null;
   try {
@@ -168,9 +157,8 @@ function pathnameOf(url: string | undefined): string | null {
 
 function sentryConfig(env: Env): Sentry.CloudflareOptions {
   return {
-    // Set out-of-band (`wrangler secret put SENTRY_DSN`), never hardcoded: this repo is
-    // public and forks deploy it as-is, so a baked-in DSN makes every third-party
-    // deployment report into the DSN owner's Sentry project. Unset disables the SDK.
+    // A secret, never hardcoded: forks deploy this public repo as-is, so a baked-in DSN
+    // makes them report into its owner's Sentry project. Unset disables the SDK.
     dsn: env.SENTRY_DSN,
     release: env.SENTRY_RELEASE,
     // Streamed spans cannot be dropped after they start, so every noise rule is a
@@ -182,8 +170,8 @@ function sentryConfig(env: Env): Sentry.CloudflareOptions {
         requestMethod: normalizedRequest?.method,
         parentSampled,
       }),
-    // v11 collects every category by default. Nothing here is needed for debugging: the
-    // route, method, and status carry the signal, and /mcp callers are anonymous by design.
+    // v11 collects every category by default. Route, method and status carry the signal,
+    // and /mcp callers are anonymous by design.
     dataCollection: {
       userInfo: false,
       cookies: false,
@@ -191,19 +179,15 @@ function sentryConfig(env: Env): Sentry.CloudflareOptions {
       httpBodies: [],
       urlQueryParams: false,
     },
-    // Drop the auto-instrumented rate limiter span. @sentry/cloudflare wraps any binding
-    // exposing `limit()` and times the call, but records no outcome — the span for an
-    // allowed request is identical to one that was throttled, so it carries no signal
-    // while running on every request. Matched on the origin attribute rather than the
-    // span name, which embeds the binding name. 429s stay visible via the
-    // app.server.response metric. beforeSendSpan cannot do this: returning null there
-    // only logs a warning and keeps the span.
+    // The auto-instrumented rate limiter span records no outcome, so an allowed request
+    // and a throttled one look the same; 429s stay visible in app.server.response. Matched
+    // on origin because the span name embeds the binding name. beforeSendSpan cannot drop
+    // a span: returning null there only logs a warning.
     ignoreSpans: [{ attributes: { "sentry.origin": "auto.faas.cloudflare.rate_limit" } }],
-    // The Cloudflare SDK captures the incoming request body and headers onto the isolation
-    // scope before any beforeSend* hook runs; dataCollection alone is not trusted to gate
-    // either, so the integrations are overridden explicitly as well. On /mcp
-    // that body is the caller's JSON-RPC envelope, whose params._meta carries whatever their
-    // client volunteers. Method, URL and status carry the debugging signal we actually use.
+    // The SDK captures the request body and headers before any beforeSend* hook runs, and
+    // dataCollection alone is not trusted to gate either, so the integrations are overridden
+    // too. On /mcp the body is the caller's JSON-RPC envelope, whose params._meta carries
+    // whatever their client volunteers.
     integrations: [
       Sentry.httpServerIntegration({ maxRequestBodySize: "none" }),
       Sentry.requestDataIntegration({
@@ -216,9 +200,8 @@ function sentryConfig(env: Env): Sentry.CloudflareOptions {
         },
       }),
     ],
-    // BYOK (`/mcp`) privacy guardrail: only `/internal` sets an identity via Sentry.setUser.
-    // Strip the ingest-inferred client IP from every other (anonymous) event so BYOK traffic
-    // carries tool names and failures, never who made them. See ./redaction.ts.
+    // Only /internal sets an identity. Every other event loses its ingest-inferred client
+    // IP, so /mcp traffic carries tool names and failures, never who made them.
     beforeSend(event) {
       anonymizeEventWithoutEmail(event);
       if (errorDropReason(event)) return null;
@@ -244,21 +227,19 @@ function hasInspectableContentLength(request: Request): boolean {
 }
 
 /**
- * Read a clone of a small JSON-RPC request so the HTTP root can carry the same
- * bounded method classification as its MCP child segment.
- * Never retain request ids, params, tool arguments, or unknown method names.
+ * Classify a small JSON-RPC POST that names no MCP method in a header, from a clone of its
+ * body. Null when the request is anything else. Only the bounded classification leaves
+ * here: never request ids, params, tool arguments, or unknown method names.
  */
-async function inspectMcpRequest(request: Request): Promise<McpRequestTelemetry | null> {
-  if (request.method !== "POST") return null;
-  if (!isJsonContentType(request.headers.get("Content-Type"))) {
+async function classifyLegacyBody(request: Request): Promise<McpRequestTelemetry | null> {
+  if (
+    request.method !== "POST" ||
+    !isJsonContentType(request.headers.get("Content-Type")) ||
+    request.headers.get("Mcp-Method") ||
+    !hasInspectableContentLength(request)
+  ) {
     return null;
   }
-
-  const headerMethod = request.headers.get("Mcp-Method");
-  if (headerMethod) return classifyMcpMethod(headerMethod);
-
-  if (!hasInspectableContentLength(request)) return null;
-
   try {
     return classifyMcpRequest(await request.clone().json());
   } catch {
@@ -266,37 +247,26 @@ async function inspectMcpRequest(request: Request): Promise<McpRequestTelemetry 
   }
 }
 
-/**
- * Give a legacy JSON-RPC POST the `Mcp-Method` header modern clients send, read from a
- * bounded clone of the body, so the sampler and every downstream classifier see one
- * shape. Only known method names are copied; the header is never set from unknown input.
- */
-async function withMcpMethodHeader(request: Request): Promise<Request> {
-  if (!isInspectableLegacyPost(request)) return request;
-  try {
-    const body = jsonRpcMethod.safeParse(await request.clone().json());
-    if (body.success && isKnownMcpMethod(body.data.method)) {
-      const headers = new Headers(request.headers);
-      headers.set("Mcp-Method", body.data.method);
-      return new Request(request, { headers });
-    }
-  } catch {
-    // fall through to the unmodified request
+/** The bounded method classification the HTTP root span shares with its MCP child segment. */
+async function inspectMcpRequest(request: Request): Promise<McpRequestTelemetry | null> {
+  if (request.method !== "POST" || !isJsonContentType(request.headers.get("Content-Type"))) {
+    return null;
   }
-  return request;
+  const headerMethod = request.headers.get("Mcp-Method");
+  return headerMethod ? classifyMcpMethod(headerMethod) : classifyLegacyBody(request);
 }
 
-const jsonRpcMethod = z.object({ method: z.string() });
-
-/** A small JSON POST to a tracked endpoint that does not name its MCP method in a header. */
-function isInspectableLegacyPost(request: Request): boolean {
-  return (
-    request.method === "POST" &&
-    classifyRoute(new URL(request.url).pathname) !== null &&
-    isJsonContentType(request.headers.get("Content-Type")) &&
-    !request.headers.get("Mcp-Method") &&
-    hasInspectableContentLength(request)
-  );
+/**
+ * Give a legacy JSON-RPC POST the `Mcp-Method` header modern clients send, so the sampler
+ * and every downstream classifier see one shape. Only known method names are copied.
+ */
+async function withMcpMethodHeader(request: Request): Promise<Request> {
+  if (classifyRoute(new URL(request.url).pathname) === null) return request;
+  const classified = await classifyLegacyBody(request);
+  if (!classified || !isKnownMcpMethod(classified.method)) return request;
+  const headers = new Headers(request.headers);
+  headers.set("Mcp-Method", classified.method);
+  return new Request(request, { headers });
 }
 
 async function rateLimited(request: Request, env: Env): Promise<Response | null> {
@@ -304,20 +274,18 @@ async function rateLimited(request: Request, env: Env): Promise<Response | null>
   const clientIp = request.headers.get("CF-Connecting-IP") ?? "unknown";
   const { success } = await env.RATE_LIMITER.limit({ key: clientIp });
   if (success) return null;
-  return new Response(JSON.stringify({ error: "Rate limit exceeded. Try again later." }), {
-    status: 429,
-    headers: { "Content-Type": "application/json", "Retry-After": "60" },
-  });
+  const response = jsonError("Rate limit exceeded. Try again later.", 429);
+  response.headers.set("Retry-After", "60");
+  return response;
 }
 
 /**
  * Access-protected MCP endpoint (`/internal`) for managed connectors (e.g. Cowork).
  *
- * Cloudflare Access sits in front of this endpoint with Managed OAuth enabled: it runs
- * the OAuth 2.1 handshake with the client, then forwards each request to this origin
- * carrying a `Cf-Access-Jwt-Assertion` header. We verify that header (JWKS + RS256 +
- * aud/iss/exp + email-domain or service-token allowlist gate), then serve MCP against the shared server-side
- * Plausible API key. The Worker itself runs no OAuth server.
+ * Cloudflare Access runs the OAuth 2.1 handshake with the client, then forwards each
+ * request here with a `Cf-Access-Jwt-Assertion` header. This verifies that header (see
+ * ./cf-access.ts) and serves MCP against the shared server-side Plausible API key. The
+ * Worker itself runs no OAuth server.
  */
 async function handleInternalMcp(request: Request, env: Env): Promise<Response> {
   if (!env.CF_ACCESS_TEAM_DOMAIN || !env.CF_ACCESS_AUD) {
@@ -326,7 +294,7 @@ async function handleInternalMcp(request: Request, env: Env): Promise<Response> 
 
   const token = request.headers.get("Cf-Access-Jwt-Assertion");
   if (!token) {
-    // No assertion means the request didn't come through Access — fail closed.
+    // The request did not come through Access.
     return jsonError("Forbidden: missing Cloudflare Access assertion.", 403);
   }
 
@@ -335,7 +303,7 @@ async function handleInternalMcp(request: Request, env: Env): Promise<Response> 
     teamDomain: env.CF_ACCESS_TEAM_DOMAIN,
     aud: env.CF_ACCESS_AUD,
     allowedEmailDomains,
-    allowedServiceTokenIds: parseAllowedServiceTokenIds(env.ALLOWED_SERVICE_TOKEN_IDS),
+    allowedServiceTokenIds: parseCommaList(env.ALLOWED_SERVICE_TOKEN_IDS),
   });
   if (!identity) {
     return jsonError(
@@ -357,13 +325,10 @@ async function handleInternalMcp(request: Request, env: Env): Promise<Response> 
     apiKey: env.PLAUSIBLE_API_KEY,
     baseUrl: env.PLAUSIBLE_BASE_URL,
     defaultSiteId: env.PLAUSIBLE_DEFAULT_SITE_ID,
-    // Record tool inputs/outputs into Sentry spans on /internal, attributed to the
-    // authenticated user via Sentry.setUser({ email }) above. This endpoint is
-    // SSO-gated and uses a shared server-side key, so per-user I/O gives us
-    // attribution/abuse-tracing on the shared quota. Recorded data is analytics query
-    // params (site ids, date ranges) and aggregate traffic numbers — not personal PII
-    // — and Authorization/Cookie/JWT headers are still stripped by the Sentry hooks.
-    // BYOK (/mcp) deliberately leaves this off: that traffic is a third party's own data.
+    // Tool inputs and outputs are recorded on spans here, attributed to the identity set
+    // above, to trace use of the shared key and its quota. They are analytics query
+    // params and aggregate traffic numbers, not personal data. /mcp leaves this off:
+    // that traffic is a third party's own data.
     recordToolIO: true,
     allowSiteListing: false,
   });
@@ -374,11 +339,10 @@ async function handleInternalMcp(request: Request, env: Env): Promise<Response> 
 /**
  * Bring-your-own-key MCP endpoint (`/mcp`) for header-capable clients (Claude Code,
  * Cursor, MCP Inspector). Each caller passes their own Plausible API key as a Bearer
- * token. Unchanged from the original public contract — not Access-protected.
+ * token. Not Access-protected.
  */
 async function handleDirectMcp(request: Request, env: Env): Promise<Response> {
-  // Require a well-formed `Bearer <key>` header — a bare token with no scheme is
-  // rejected rather than silently accepted, so an accidentally-pasted value fails loudly.
+  // A bare token with no scheme is rejected, so an accidentally pasted value fails loudly.
   const authHeader = request.headers.get("Authorization") ?? "";
   const match = /^Bearer\s+(.+)$/i.exec(authHeader);
   const apiKey = match?.[1]?.trim();
@@ -416,10 +380,8 @@ interface TrackedRequest {
 }
 
 /**
- * Emit the `app.server.response` counter for tracked endpoints. Low-cardinality
- * attributes only (normalized route, status class, bucketed client family) so it's
- * safe to group by. This is the volume/health signal that replaces counting off raw
- * spans; untracked scanner routes are skipped so their noise never enters dashboards.
+ * Count one response on a tracked endpoint. Every attribute is low-cardinality, so the
+ * counter is safe to group by. Untracked scanner routes never reach it.
  */
 function recordResponseMetric(request: Request, response: Response, info: TrackedRequest): void {
   Sentry.metrics.count("app.server.response", 1, {
@@ -451,9 +413,8 @@ async function serveLanding(request: Request, env: Env, url: URL): Promise<Respo
 }
 
 /**
- * Stamp the root request span with a bounded client family and route group, so real
- * tool-call traces are groupable without relying on caller-controlled mcp.client.name.
- * Scanner-route requests are never sampled (rootSampleRate), so only tracked routes get it.
+ * Stamp the root request span with a bounded client family and route group, so traces
+ * are groupable without relying on the caller-controlled mcp.client.name.
  */
 function stampRootSpan(info: TrackedRequest): void {
   const span = Sentry.getActiveSpan();
@@ -467,14 +428,6 @@ function stampRootSpan(info: TrackedRequest): void {
   }
 }
 
-function routeTo(request: Request, env: Env, pathname: string): Promise<Response> | Response {
-  if (pathname === "/internal" || pathname.startsWith("/internal/")) {
-    return handleInternalMcp(request, env);
-  }
-  if (pathname === "/mcp" || pathname.startsWith("/mcp/")) return handleDirectMcp(request, env);
-  return jsonError("Not found.", 404);
-}
-
 /** Validate, rate-limit, classify and serve a request to /mcp or /internal. */
 async function serveTracked(request: Request, env: Env, tracked: TrackedRoute): Promise<Response> {
   const clientFamily = resolveClientFamily(request.headers.get("User-Agent"));
@@ -486,7 +439,8 @@ async function serveTracked(request: Request, env: Env, tracked: TrackedRoute): 
     mcpRequest: earlyResponse ? null : await inspectMcpRequest(request),
   };
   stampRootSpan(info);
-  const response = earlyResponse ?? (await routeTo(request, env, new URL(request.url).pathname));
+  const serve = tracked.group === "internal" ? handleInternalMcp : handleDirectMcp;
+  const response = earlyResponse ?? (await serve(request, env));
   recordResponseMetric(request, response, info);
   return response;
 }
@@ -501,10 +455,10 @@ const handler = {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
     const tracked = classifyRoute(url.pathname);
-    if (tracked) return corsResponse(await serveTracked(request, env, tracked));
     // Untracked paths share the per-IP rate limit, and get no span attributes or metric.
-    const response =
-      (await rateLimited(request, env)) ?? (await routeTo(request, env, url.pathname));
+    const response = tracked
+      ? await serveTracked(request, env, tracked)
+      : ((await rateLimited(request, env)) ?? jsonError("Not found.", 404));
     return corsResponse(response);
   },
 } satisfies ExportedHandler<Env>;

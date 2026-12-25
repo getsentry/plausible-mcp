@@ -18,9 +18,7 @@ function optedInClientInfo(ctx: ServerContext | undefined) {
 
 /** Link a caller's W3C span without letting an external caller control sampling or forwarding baggage. */
 function linkCallerTrace(span: Sentry.Span, ctx?: ServerContext) {
-  const parent = ctx?.mcpReq?._meta?.traceparent;
-  if (!parent) return;
-  const value = traceparentSchema.safeParse(parent);
+  const value = traceparentSchema.safeParse(ctx?.mcpReq?._meta?.traceparent);
   if (!value.success) return;
   const match = /^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/.exec(value.data);
   if (!match || /^0+$/.test(match[1]) || /^0+$/.test(match[2])) return;

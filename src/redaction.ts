@@ -35,6 +35,8 @@ export interface RedactableEvent {
 }
 
 const HEADER_ATTRIBUTE_PREFIXES = ["http.request.header.", "http.response.header."];
+const DROPPED_ATTRIBUTES = ["mcp.client.title", "url.query", "http.query", "user_agent.original"];
+const URL_ATTRIBUTES = ["http.url", "url.full"];
 
 const CLIENT_ATTRIBUTES = ["mcp.client.name", "mcp.client.version"];
 const CLIENT_ATTRIBUTE_MAX_LENGTH = 64;
@@ -132,14 +134,11 @@ export function stripRequestAttributes(data: SentryAttributes): void {
       delete data[key];
     }
   }
-  delete data["mcp.client.title"];
-  delete data["url.query"];
-  delete data["http.query"];
-  const httpUrl = text.safeParse(data["http.url"]);
-  if (httpUrl.success) data["http.url"] = stripUrlQuery(httpUrl.data);
-  delete data["user_agent.original"];
-  const url = text.safeParse(data["url.full"]);
-  if (url.success) data["url.full"] = stripUrlQuery(url.data);
+  for (const key of DROPPED_ATTRIBUTES) delete data[key];
+  for (const key of URL_ATTRIBUTES) {
+    const url = text.safeParse(data[key]);
+    if (url.success) data[key] = stripUrlQuery(url.data);
+  }
   for (const key of CLIENT_ATTRIBUTES) {
     const value = text.safeParse(data[key]);
     if (!value.success) continue;
@@ -180,11 +179,10 @@ function stripEventAttributes(event: RedactableEvent): void {
 const CREDENTIAL_HEADER_PARTS = ["authorization", "cookie", "jwt-assertion", "cf-access"];
 
 function filterCredentialHeaders(headers: { [header: string]: string } | undefined): void {
-  for (const key of Object.keys(headers ?? {})) {
+  if (!headers) return;
+  for (const key of Object.keys(headers)) {
     const lower = key.toLowerCase();
-    if (headers && CREDENTIAL_HEADER_PARTS.some((part) => lower.includes(part))) {
-      headers[key] = "[Filtered]";
-    }
+    if (CREDENTIAL_HEADER_PARTS.some((part) => lower.includes(part))) headers[key] = "[Filtered]";
   }
 }
 
@@ -209,7 +207,7 @@ function isIdentifiedUser(user: User | null | undefined): boolean {
   return identifiedUser.safeParse(user).success;
 }
 
-export interface RedactableSpan {
+interface RedactableSpan {
   name?: string;
   is_segment?: boolean;
   attributes: SentryAttributes;

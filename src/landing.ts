@@ -38,6 +38,12 @@ h2{font:normal clamp(30px,3vw,44px)/1.1 Georgia,serif;letter-spacing:-.04em}.ins
 .trust{padding-top:28px;max-width:72ch}.trust h2{font:600 16px system-ui,sans-serif;letter-spacing:0;margin-bottom:8px}.trust a,footer a{color:var(--ink)}footer{border-top:1px solid var(--line);border-bottom:0;font-size:13px}
 :focus-visible{outline:3px solid var(--accent);outline-offset:3px}@media(max-width:760px){.wrap{width:calc(100% - 36px)}.hero,.install{grid-template-columns:minmax(0,1fr)}.hero{gap:32px}.install{gap:20px}header,footer{flex-wrap:wrap}}
 `;
+const setup = {
+  Codex: "Set PLAUSIBLE_API_KEY in the environment where you start Codex, then run this command.",
+  "Claude Code": "Set PLAUSIBLE_API_KEY in your shell, then run this command.",
+  Cursor:
+    "Add this entry to your MCP configuration and replace YOUR_PLAUSIBLE_API_KEY with your key.",
+};
 export function landingHtml(endpoint: string) {
   const commands = {
     Codex:
@@ -67,13 +73,13 @@ export function landingHtml(endpoint: string) {
 <div class="tabs" role="group" aria-label="Client">${Object.keys(commands)
     .map((name, i) => `<button type="button" aria-pressed="${i === 0}">${name}</button>`)
     .join("")}</div>
-<p id="setup">Set PLAUSIBLE_API_KEY in the environment where you start Codex, then run this command.</p>
+<p id="setup">${setup.Codex}</p>
 <div class="command"><pre><code>${commands.Codex}</code></pre><button type="button" class="copy" aria-live="polite">Copy command</button></div><p><a href="${repo}#local-stdio">Local installation</a> · <a href="${repo}#quick-start">Other clients</a></p></div></section>
 <section class="trust"><h2>What the connector can read</h2><p>The hosted endpoint uses your Stats API key to read the sites it covers. Site IDs and query results are excluded from its public endpoint telemetry. See <a href="${repo}/blob/main/TELEMETRY.md">telemetry details</a> or <a href="${repo}#self-hosting-cloudflare-workers">self-host the Worker</a>.</p></section></main>
 <footer><span>A Sentry Developer Experience project. Community supported.</span><a href="${repo}/issues">Report an issue</a></footer></div>
 <script>
 const commands = ${scriptValue(commands)};
-const setup = {"Codex":"Set PLAUSIBLE_API_KEY in the environment where you start Codex, then run this command.","Claude Code":"Set PLAUSIBLE_API_KEY in your shell, then run this command.","Cursor":"Add this entry to your MCP configuration and replace YOUR_PLAUSIBLE_API_KEY with your key."};
+const setup = ${scriptValue(setup)};
 const copy = document.querySelector(".copy");
 let client = "Codex";
 function copyLabel(){return client === "Cursor" ? "Copy configuration" : "Copy command";}

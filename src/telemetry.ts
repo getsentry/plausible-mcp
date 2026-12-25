@@ -1,22 +1,11 @@
 /**
- * Telemetry helpers shared by the Worker's Sentry config (src/worker.ts).
+ * Telemetry classification for the Worker's Sentry config (src/worker.ts); TELEMETRY.md
+ * has the model. This Worker is a public endpoint, so most traffic is scanners and
+ * monitors: counting belongs in bounded metrics, spans are for debugging one request,
+ * and every dimension here is a fixed set a caller cannot extend.
  *
- * The bigger picture: this Worker is a public endpoint, so most of what Sentry
- * sees is not our users. Two failure modes dominate production data:
- *
- *  1. Volume/health was being read off 100%-sampled raw spans, so vulnerability
- *     scanners (`/.env`, `/wp-admin`, `/.git/config`) and an uptime monitor doing
- *     ~85k `initialize` calls buried the ~3k real tool calls. Counting belongs in
- *     cheap, bounded *metrics*; spans are for debugging one request.
- *  2. "Traffic by client" was grouped on the MCP `clientInfo.name`, which is both
- *     caller-controlled (a monitor self-reports "healthcheck") and only present on
- *     the `initialize` message — so every follow-up call bucketed as "(no value)".
- *
- * These functions fix both: a bounded client-family derived from the User-Agent
- * (present on every request), a route allow-list so scanner noise is never a
- * tracked signal, and a drop rule for handshake/keepalive noise. They are pure
- * (no Cloudflare/Sentry globals) so they live in the Node tsconfig and are
- * unit-tested like redaction.ts; worker.ts owns the Sentry-specific wiring.
+ * Pure (no Cloudflare/Sentry globals), so it lives in the Node tsconfig; worker.ts owns
+ * the Sentry wiring.
  */
 
 import { UnsupportedProtocolVersionError } from "@modelcontextprotocol/server";
@@ -24,8 +13,8 @@ import type { Event } from "@sentry/cloudflare";
 import { z } from "zod";
 import type { JsonValue } from "./json.js";
 
-export type RouteGroup = "mcp" | "internal";
-export type McpRequestKind = "heartbeat" | "tool_call" | "control" | "unknown";
+type RouteGroup = "mcp" | "internal";
+type McpRequestKind = "heartbeat" | "tool_call" | "control" | "unknown";
 
 export interface McpRequestTelemetry {
   /** Protocol method normalized to a fixed allow-list. */
@@ -40,11 +29,8 @@ export interface TrackedRoute {
 }
 
 /**
- * Fraction of MCP handshake/keepalive noise (`server/discover`, `ping`, `tools/list`,
- * healthcheck `initialize`) to keep as spans. We drop the rest: at 100% protocol
- * ceremony was ~90% of all spans. Keeping a thin sample preserves a heartbeat in Trace
- * Explorer without the flood. Metrics (see recordResponseMetric in worker.ts) still
- * count 100% of these requests, so uptime/volume dashboards are unaffected.
+ * Fraction of MCP handshake/keepalive spans to keep: at 100% protocol ceremony was ~90%
+ * of all spans. The `app.server.response` metric still counts every request.
  */
 export const HEARTBEAT_SPAN_KEEP_RATE = 0.01;
 
@@ -75,17 +61,11 @@ const KNOWN_MCP_METHODS = new Set([
 
 /** Normalize a protocol method from an MCP HTTP header or JSON-RPC request. */
 export function classifyMcpMethod(rawMethod: string): McpRequestTelemetry {
-  const method = KNOWN_MCP_METHODS.has(rawMethod) ? rawMethod : "other";
-
-  if (method === "ping" || method === "server/discover") {
-    return { method, kind: "heartbeat" };
+  if (!KNOWN_MCP_METHODS.has(rawMethod)) return { method: "other", kind: "unknown" };
+  if (rawMethod === "ping" || rawMethod === "server/discover") {
+    return { method: rawMethod, kind: "heartbeat" };
   }
-  if (method === "tools/call") return { method, kind: "tool_call" };
-
-  return {
-    method,
-    kind: method === "other" ? "unknown" : "control",
-  };
+  return { method: rawMethod, kind: rawMethod === "tools/call" ? "tool_call" : "control" };
 }
 
 const jsonRpcRequest = z.object({ method: z.string().min(1) });
@@ -109,11 +89,9 @@ export function classifyMcpRequest(payload: JsonValue): McpRequestTelemetry {
 }
 
 /**
- * Map a request path to one of our two real endpoints, or null for anything else.
- * Everything else the public hostname receives is internet background radiation —
- * scanners probing `/.env`, `/wp-admin`, `/.git/config`, `favicon.ico`, `/`, etc.
- * Returning null lets callers skip metrics and drop the transaction, so that noise
- * never becomes a tracked signal.
+ * Map a request path to one of the two real endpoints, or null for anything else:
+ * scanners probing `/.env`, `/wp-admin`, `favicon.ico`, `/`. Null gets no metric and
+ * no span.
  */
 export function classifyRoute(pathname: string): TrackedRoute | null {
   if (pathname === "/internal" || pathname.startsWith("/internal/")) {
@@ -126,7 +104,7 @@ export function classifyRoute(pathname: string): TrackedRoute | null {
 }
 
 /** True for `/mcp/<more>` and `/internal/<more>`; false for the endpoints themselves. */
-export function isTrackedSubpath(pathname: string): boolean {
+function isTrackedSubpath(pathname: string): boolean {
   return /^\/(?:mcp|internal)\/.+/.test(pathname);
 }
 
@@ -136,21 +114,13 @@ export function statusClass(status: number): string {
 }
 
 /**
- * Bucket the User-Agent into a fixed, low-cardinality set of client families.
+ * Client families by lowercased User-Agent. The first match wins, so order matters.
  *
- * Deliberately NOT the MCP `clientInfo.name` the SDK records on `mcp.client.name`:
- * that only rides the `initialize` message (so it's null on every ping/tool call
- * against this stateless per-request server) and is a free-form, caller-controlled
- * string (monitors send "healthcheck", scanners send anything) — unbounded
- * cardinality a dashboard dimension must not trust. The User-Agent is on every
- * request; bucketed here it is bounded and safe to group by. The raw
- * `mcp.client.name` still rides `initialize` spans for per-trace deep dives.
- *
- * Tradeoff: SDK/proxy-based clients (mcp-remote, bare fetch) expose a generic UA
- * and collapse into `mcp-remote`/`node`/`python`/`other` rather than a product
- * name. That's the intended cost of a bounded dimension.
+ * Deliberately not the MCP `clientInfo.name`: that is a free-form, caller-controlled
+ * string (monitors send "healthcheck", scanners send anything), so a dashboard dimension
+ * must not trust it. Clients behind an SDK or proxy expose a generic UA and collapse into
+ * `mcp-remote`/`node`/`python`/`other`; that is the cost of a bounded dimension.
  */
-/** Client families by user agent, lowercased. The first match wins, so order matters. */
 const CLIENT_FAMILIES = [
   { family: "claude-code", matches: (ua: string) => ua.startsWith("claude-code/") },
   { family: "cursor", matches: (ua: string) => ua.startsWith("cursor/") },
@@ -187,8 +157,6 @@ export function resolveClientFamily(userAgent: string | null | undefined): strin
   const ua = userAgent.toLowerCase();
   return CLIENT_FAMILIES.find(({ matches }) => matches(ua))?.family ?? "other";
 }
-
-// --- Expected error filtering (beforeSend) -----------------------------------
 
 /** The part of a Sentry error event that the drop rules read. */
 export type ErrorEventLike = Pick<Event, "exception">;
@@ -249,8 +217,6 @@ export function isMcpClientRejection(error: Error): boolean {
   );
 }
 
-// --- Root span sampling (tracesSampler) ---------------------------------------
-
 /**
  * Control methods sampled like heartbeats. The listings return instantly and identically
  * on every connect. A `subscriptions/listen` span lasts as long as its stream stays open,
@@ -264,7 +230,7 @@ const LOW_SIGNAL_MCP_METHODS = new Set([
   "subscriptions/listen",
 ]);
 
-export interface RootSpanSampleInput {
+interface RootSpanSampleInput {
   /** Request pathname, or null when the URL could not be parsed. */
   pathname: string | null;
   /** Raw `Mcp-Method` request header, or null when absent. */
