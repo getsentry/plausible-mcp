@@ -50,7 +50,14 @@
     "typescript/no-misused-promises": "error",
     "typescript/await-thenable": "error",
     "typescript/require-await": "error",
-    "typescript/no-unnecessary-type-assertion": "error"
+    "typescript/no-unnecessary-type-assertion": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/ban-ts-comment": "error",
+    "typescript/consistent-type-imports": "error",
+    "typescript/switch-exhaustiveness-check": "error",
+    "no-unused-vars": "error",
+    "import/no-cycle": "error",
+    "unicorn/no-abusive-eslint-disable": "error"
   },
   "overrides": [
     {
