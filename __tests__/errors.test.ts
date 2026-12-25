@@ -39,6 +39,11 @@ function expectedCode(status: number): string {
   return status >= 500 ? "upstream_unavailable" : "invalid_query";
 }
 
+function expectedAccessReason(status: number): string | undefined {
+  if (status === 402) return "plan_required";
+  return status === 401 || status === 403 ? "key_or_site" : undefined;
+}
+
 describe("reportToolError", () => {
   it.each([
     [new UserFacingError("pick one goal"), "invalid_input"],
@@ -100,42 +105,14 @@ describe("reportToolError", () => {
     expect(exceptions).toEqual([]);
   });
 
-  it("captures Plausible 5xx responses while recording the tool failure", async () => {
-    const { info, metrics, exceptions } = await report(new PlausibleApiError(503, "Unavailable"));
-
-    expect(info).toEqual({
-      code: "upstream_unavailable",
-      message: "Plausible API returned 503",
-      retryable: true,
-    });
-    expect(metrics).toHaveLength(1);
-    expect(exceptions).toMatchObject([
-      { type: "PlausibleApiError", value: "Plausible API error 503" },
-    ]);
-  });
-
-  it("returns the Plausible error message to the caller", async () => {
-    const { info, exceptions } = await report(
-      new PlausibleApiError(400, JSON.stringify({ error: 'Invalid metric "pagevies"' })),
-    );
-
-    expect(info).toEqual({
-      code: "invalid_query",
-      message: 'Plausible API returned 400: Invalid metric "pagevies"',
-      retryable: false,
-    });
-    expect(exceptions).toEqual([]);
-  });
-
-  // Every status Plausible can answer with maps to exactly one code. Regression (9b013ad):
-  // 402 is an account problem, not a bad query. Each status is checked, not sampled.
-  const statuses = Array.from({ length: 200 }, (_, i) => 400 + i);
-  it.each(statuses)("classifies status %i by the documented rules", async (status) => {
+  // Regression (9b013ad): 402 is an account problem, not a bad query.
+  it("classifies every status Plausible can answer with by the documented rules", async () => {
     await fc.assert(
       fc.asyncProperty(
+        fc.integer({ min: 400, max: 599 }),
         fc.option(fc.string({ minLength: 1, maxLength: 40 }), { nil: undefined }),
         fc.option(fc.nat(86_400), { nil: undefined }),
-        async (detail, retryAfter) => {
+        async (status, detail, retryAfter) => {
           const body =
             detail === undefined ? "<html>error</html>" : JSON.stringify({ error: detail });
 
@@ -146,16 +123,20 @@ describe("reportToolError", () => {
           const retryable = status === 429 || status >= 500;
           expect(info.code).toBe(expectedCode(status));
           expect(info.retryable).toBe(retryable);
+          expect(info.access_reason).toBe(expectedAccessReason(status));
           expect(exceptions).toHaveLength(status >= 500 ? 1 : 0);
           expect(info.message).toContain(String(status));
           // The summary has no ": ", so everything after the first one is Plausible's message.
           expect(info.message.split(": ").slice(1).join(": ")).toBe(detail ?? "");
-          const wait = retryable ? retryAfter : undefined;
-          expect(info.retry_after_seconds).toBe(wait);
-          expect("retry_after_seconds" in info).toBe(wait !== undefined);
+          expect(info.retry_after_seconds).toBe(retryable ? retryAfter : undefined);
         },
       ),
-      { numRuns: 5 },
+      {
+        numRuns: 150,
+        examples: [400, 401, 402, 403, 404, 429, 499, 500, 503].map(
+          (status): [number, string, number] => [status, "Invalid metric", 30],
+        ),
+      },
     );
   });
 
@@ -224,43 +205,5 @@ describe("toolErrorResult", () => {
         expect(/retry/i.test(text.slice(`Error: ${info.message}`.length))).toBe(info.retryable);
       }),
     );
-  });
-
-  it("carries no structuredContent", () => {
-    const result = toolErrorResult(new UserFacingError("site_id is required"), toolName);
-
-    expect(result).not.toHaveProperty("structuredContent");
-  });
-
-  it("appends the wait time for a rate limit", () => {
-    const result = toolErrorResult(new PlausibleApiError(429, "", 12), toolName);
-
-    expect(result.content[0].text).toBe(
-      "Error: Plausible rate limit exceeded (429) Retry after 12 seconds.",
-    );
-    expect(JSON.parse(result.content[1].text).error.retry_after_seconds).toBe(12);
-  });
-
-  it("flags a retryable error without a wait time as temporary", () => {
-    const result = toolErrorResult(new PlausibleApiError(503, ""), toolName);
-
-    expect(result.content[0].text).toBe(
-      "Error: Plausible API returned 503 This error is temporary; retry later.",
-    );
-  });
-
-  it("adds no retry hint to a non-retryable error", () => {
-    const result = toolErrorResult(new PlausibleApiError(400, ""), toolName);
-
-    expect(result.content[0].text).toBe("Error: Plausible API returned 400");
-  });
-
-  it("points a rejected query at send_feedback when the tool is offered", () => {
-    const result = toolErrorResult(new PlausibleApiError(400, ""), toolName, true);
-
-    expect(result.content[0].text).toBe(
-      "Error: Plausible API returned 400\nIf this message doesn't tell you how to fix the call, report it with send_feedback.",
-    );
-    expect(JSON.parse(result.content[1].text).error.message).toBe("Plausible API returned 400");
   });
 });

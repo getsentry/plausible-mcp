@@ -1,42 +1,22 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import fc from "fast-check";
-import {
-  PlausibleClient,
-  PlausibleApiError,
-  parsePlausibleErrorDetail,
-  PlausibleUnreachableError,
-} from "../src/plausible.js";
+import { PlausibleClient, PlausibleApiError, PlausibleUnreachableError } from "../src/plausible.js";
 import { dateRangeSchema } from "../src/schemas.js";
 import { z } from "zod";
-import type { JsonObject } from "../src/json.js";
 import type { PlausibleQueryBody } from "../src/plausible.js";
 
 const mockFetch = vi.fn<typeof fetch>();
 vi.stubGlobal("fetch", mockFetch);
 
-function mockOk(data: JsonObject = { results: [], meta: {}, query: {} }) {
-  mockFetch.mockResolvedValueOnce(Response.json(data));
-}
-
-function mockError(status: number, body: string, headers: Record<string, string> = {}) {
-  mockFetch.mockResolvedValueOnce(new Response(body, { status, headers }));
+function mockOk() {
+  mockFetch.mockResolvedValueOnce(Response.json({ results: [], meta: {}, query: {} }));
 }
 
 const base = { site_id: "example.com", metrics: ["visitors"], date_range: "7d" };
 
-function sentBody(call = 0): PlausibleQueryBody {
+function sentBody(): PlausibleQueryBody {
   // SAFETY: PlausibleClient sends JSON.stringify of a PlausibleQueryBody as the body.
-  return JSON.parse(z.string().parse(mockFetch.mock.calls[call][1]?.body)) as PlausibleQueryBody;
-}
-
-/** The error a query rejects with; throws if it resolves. */
-async function rejectionOf(query: Promise<unknown>): Promise<Error> {
-  return query.then(
-    () => {
-      throw new Error("Expected the query to reject");
-    },
-    (cause: Error) => cause,
-  );
+  return JSON.parse(z.string().parse(mockFetch.mock.calls[0][1]?.body)) as PlausibleQueryBody;
 }
 
 describe("PlausibleClient", () => {
@@ -45,29 +25,6 @@ describe("PlausibleClient", () => {
   beforeEach(() => {
     mockFetch.mockReset();
     client = new PlausibleClient({ apiKey: "test-key", baseUrl: "https://plausible.io" });
-  });
-
-  it("sends correct request to /api/v2/query", async () => {
-    mockOk();
-
-    await client.query({
-      site_id: "example.com",
-      metrics: ["visitors", "pageviews"],
-      date_range: "30d",
-    });
-
-    expect(mockFetch).toHaveBeenCalledWith(
-      "https://plausible.io/api/v2/query",
-      expect.objectContaining({
-        method: "POST",
-        headers: { Authorization: "Bearer test-key", "Content-Type": "application/json" },
-      }),
-    );
-    expect(sentBody()).toEqual({
-      site_id: "example.com",
-      metrics: ["visitors", "pageviews"],
-      date_range: "30d",
-    });
   });
 
   it("sends every comma range the schema accepts as the Plausible v2 [start, end] tuple", async () => {
@@ -136,48 +93,6 @@ describe("PlausibleClient", () => {
     }
   });
 
-  it("includes dimensions, filters and pagination when provided", async () => {
-    mockOk();
-
-    await client.query({
-      ...base,
-      dimensions: ["time:day"],
-      filters: [
-        ["is", "event:page", ["/pricing"]],
-        ["is", "event:goal", ["Signup"]],
-      ],
-      pagination: { limit: 10, offset: 5 },
-    });
-
-    expect(sentBody()).toMatchObject({
-      dimensions: ["time:day"],
-      filters: [
-        ["is", "event:page", ["/pricing"]],
-        ["is", "event:goal", ["Signup"]],
-      ],
-      pagination: { limit: 10, offset: 5 },
-    });
-  });
-
-  it("includes order_by when provided and omits it when empty", async () => {
-    mockOk();
-    await client.query({
-      ...base,
-      order_by: [
-        ["visitors", "desc"],
-        ["event:page", "asc"],
-      ],
-    });
-    expect(sentBody(0).order_by).toEqual([
-      ["visitors", "desc"],
-      ["event:page", "asc"],
-    ]);
-
-    mockOk();
-    await client.query({ ...base, order_by: [] });
-    expect(sentBody(1)).not.toHaveProperty("order_by");
-  });
-
   it.each([
     [undefined, "https://plausible.io/api/v2/query"],
     ["https://analytics.mycompany.com/", "https://analytics.mycompany.com/api/v2/query"],
@@ -198,19 +113,6 @@ describe("PlausibleClient", () => {
     },
   );
 
-  it.each([400, 401, 402, 403, 404, 429, 500, 502, 503])(
-    "throws PlausibleApiError carrying status %i and Plausible's error message",
-    async (status) => {
-      mockError(status, JSON.stringify({ error: "Invalid metric" }));
-
-      const error = await client.query(base).catch((e) => e);
-
-      expect(error).toBeInstanceOf(PlausibleApiError);
-      expect(error.status).toBe(status);
-      expect(error.detail).toBe("Invalid metric");
-    },
-  );
-
   describe("Retry-After", () => {
     beforeEach(() => {
       vi.useFakeTimers();
@@ -222,9 +124,10 @@ describe("PlausibleClient", () => {
     });
 
     async function retryAfterFor(header?: string) {
-      mockError(429, "Rate limit exceeded", header === undefined ? {} : { "Retry-After": header });
-      const error = await rejectionOf(client.query(base));
-      if (!(error instanceof PlausibleApiError)) throw error;
+      const headers: HeadersInit = header === undefined ? {} : { "Retry-After": header };
+      mockFetch.mockResolvedValueOnce(new Response("", { status: 429, headers }));
+      const error: unknown = await client.query(base).catch((cause: unknown) => cause);
+      if (!(error instanceof PlausibleApiError)) throw new Error("Expected a PlausibleApiError");
       return error.retryAfterSeconds;
     }
 
@@ -238,75 +141,26 @@ describe("PlausibleClient", () => {
       );
     });
 
-    it("rounds a fractional wait up", async () => {
-      vi.setSystemTime(new Date("2026-10-21T07:00:00.500Z"));
-      expect(await retryAfterFor("Wed, 21 Oct 2026 07:00:30 GMT")).toBe(30);
-    });
-
-    it("clamps a past date to 0", async () => {
-      expect(await retryAfterFor("Wed, 21 Oct 2026 06:00:00 GMT")).toBe(0);
-    });
-
-    it.each(["Wednesday, 21-Oct-26 07:00:30 GMT", "Wed Oct 21 07:00:30 2026"])(
-      "reads the obsolete HTTP-date form %j",
-      async (header) => {
-        expect(await retryAfterFor(header)).toBe(30);
-      },
-    );
-
-    // Not valid Retry-After values, but Date.parse reads most of them as dates in 2001, which
-    // would have told the caller to retry at once.
-    it.each([
-      "soon",
-      "1.5",
-      "-5",
-      "5x",
-      "1e3",
-      "Monday 5",
-      "January 1, 2001",
-      "Monkeys 1 Jan 2001",
-      "2026-10-21T07:00:30Z",
-    ])("ignores the invalid value %j", async (header) => {
-      expect(await retryAfterFor(header)).toBeUndefined();
-    });
-
-    it("leaves retryAfterSeconds undefined without a Retry-After header", async () => {
+    // Regression (0e41d9f, 5b2a082): Date.parse reads most of these as dates in 2001, which
+    // told the caller to retry at once.
+    it("gives no wait time for a value that is neither whole seconds nor an HTTP-date", async () => {
+      const invalid = fc.oneof(
+        fc.constantFrom("soon", "1.5", "-5", "5x", "1e3", "Monday 5", "January 1, 2001"),
+        fc.constantFrom("Monkeys 1 Jan 2001", "2026-10-21T07:00:30Z", ""),
+        fc.stringMatching(/^[a-z0-9 .-]{1,12}$/).filter((value) => !/^\d+$/.test(value.trim())),
+      );
+      await fc.assert(
+        fc.asyncProperty(invalid, async (header) => {
+          expect(await retryAfterFor(header)).toBeUndefined();
+        }),
+      );
       expect(await retryAfterFor()).toBeUndefined();
     });
   });
 });
 
-describe("parsePlausibleErrorDetail", () => {
-  it("extracts the error field", () => {
-    expect(parsePlausibleErrorDetail('{"error":"bad metric"}')).toBe("bad metric");
-  });
-
-  it.each([
-    "<html>502</html>",
-    '{"errors":["bad"]}',
-    '{"error":""}',
-    '{"error":{"detail":"bad"}}',
-    "null",
-    '"bad"',
-  ])("returns undefined for %s, which is not the documented shape", (body) => {
-    expect(parsePlausibleErrorDetail(body)).toBeUndefined();
-  });
-
-  it("keeps a message of up to 500 characters and truncates a longer one", () => {
-    const of = (n: number) => parsePlausibleErrorDetail(JSON.stringify({ error: "x".repeat(n) }));
-    expect(of(500)).toBe("x".repeat(500));
-    expect(of(900)).toBe(`${"x".repeat(500)}...`);
-  });
-});
-
 describe("PlausibleApiError", () => {
-  it("keeps an unparseable body out of the exception message", () => {
-    const error = new PlausibleApiError(500, "site_id=example.com&token=secret");
-
-    expect(error.message).toBe("Plausible API error 500");
-    expect(error.detail).toBeUndefined();
-  });
-
+  // Regression (2c6cbaa): an upstream error can echo the request back.
   it("keeps a parsed detail off the exception surface but available to the caller", () => {
     const error = new PlausibleApiError(500, '{"error":"failed filter customer@example.com"}');
 

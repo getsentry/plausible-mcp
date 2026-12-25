@@ -21,7 +21,7 @@ beforeAll(async () => {
 });
 afterAll(() => h.close());
 beforeEach(() => {
-  sentry.envelopes.length = 0;
+  sentry.clear();
 });
 
 /** The fields of a Sentry feedback event that these tests read. */
