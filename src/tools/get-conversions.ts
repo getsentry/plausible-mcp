@@ -3,8 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { appToolMeta } from "../ui/resource.js";
 import { metricAmount, PLAUSIBLE_MAX_ROWS } from "../plausible.js";
 import type { PlausibleClient, PlausibleResponse } from "../plausible.js";
-import { toolErrorResult } from "../errors.js";
-import { recordMcpClientInfo } from "../mcp-telemetry.js";
+import { toolHandler } from "../errors.js";
 import {
   siteIdSchemaFor,
   dateRangeSchema,
@@ -15,8 +14,8 @@ import {
   queryResultOutputSchema,
   buildQueryStructuredContent,
   CUSTOM_PROPERTY_PREFIX,
+  resolveSiteId,
 } from "../schemas.js";
-import { resolveSiteId } from "./get-timeseries.js";
 
 export function register(
   server: McpServer,
@@ -46,53 +45,46 @@ export function register(
           .optional(),
       }),
     },
-    async (args, ctx) => {
-      recordMcpClientInfo(ctx);
-      try {
-        const siteId = resolveSiteId(args.site_id, defaultSiteId);
-        const queriedMetrics = ["visitors", "events", "conversion_rate"];
-        const metrics = args.breakdown_by_page
-          ? [...queriedMetrics, "group_conversion_rate"]
-          : queriedMetrics;
+    toolHandler("get_conversions", offerFeedback, async (args) => {
+      const siteId = resolveSiteId(args.site_id, defaultSiteId);
+      const queriedMetrics = ["visitors", "events", "conversion_rate"];
+      const metrics = args.breakdown_by_page
+        ? [...queriedMetrics, "group_conversion_rate"]
+        : queriedMetrics;
+      const filters = buildQueryFilters(args);
+      const dimensions = args.breakdown_by_page ? ["event:goal", "event:page"] : ["event:goal"];
 
-        const filters = buildQueryFilters(args);
+      // Plausible's own group_conversion_rate is always 0 when grouped by event:goal, so
+      // the per-page rate is computed here the way Plausible computes it: converting
+      // visitors over the page's visitors without the goal and props filters.
+      const [conversions, pageTotals] = await Promise.all([
+        client.query({
+          site_id: siteId,
+          metrics: queriedMetrics,
+          date_range: args.date_range,
+          dimensions,
+          filters,
+        }),
+        args.breakdown_by_page
+          ? client.query({
+              site_id: siteId,
+              metrics: ["visitors"],
+              date_range: args.date_range,
+              dimensions: ["event:page"],
+              filters: filters.filter((f) => !isGoalOrPropsFilter(f)),
+              pagination: { limit: PLAUSIBLE_MAX_ROWS },
+            })
+          : undefined,
+      ]);
+      const result = pageTotals ? withPageConversionRates(conversions, pageTotals) : conversions;
 
-        const dimensions = args.breakdown_by_page ? ["event:goal", "event:page"] : ["event:goal"];
-
-        // Plausible's own group_conversion_rate is always 0 when grouped by event:goal, so
-        // the per-page rate is computed here the way Plausible computes it: converting
-        // visitors over the page's visitors without the goal and props filters.
-        const [conversions, pageTotals] = await Promise.all([
-          client.query({
-            site_id: siteId,
-            metrics: queriedMetrics,
-            date_range: args.date_range,
-            dimensions,
-            filters,
-          }),
-          args.breakdown_by_page
-            ? client.query({
-                site_id: siteId,
-                metrics: ["visitors"],
-                date_range: args.date_range,
-                dimensions: ["event:page"],
-                filters: filters.filter((f) => !isGoalOrPropsFilter(f)),
-                pagination: { limit: PLAUSIBLE_MAX_ROWS },
-              })
-            : undefined,
-        ]);
-        const result = pageTotals ? withPageConversionRates(conversions, pageTotals) : conversions;
-
-        const structuredContent = buildQueryStructuredContent(result, metrics, dimensions);
-        const { notes } = structuredContent;
-        return {
-          content: [{ type: "text" as const, text: JSON.stringify({ ...result, notes }, null, 2) }],
-          structuredContent,
-        };
-      } catch (error) {
-        return toolErrorResult(error, "get_conversions", offerFeedback);
-      }
-    },
+      const structuredContent = buildQueryStructuredContent(result, metrics, dimensions);
+      const { notes } = structuredContent;
+      return {
+        content: [{ type: "text", text: JSON.stringify({ ...result, notes }, null, 2) }],
+        structuredContent,
+      };
+    }),
   );
 }
 

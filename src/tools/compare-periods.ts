@@ -3,8 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { appToolMeta } from "../ui/resource.js";
 import { metricAmount, revenueSchema, toIsoSeconds, type MetricValue } from "../plausible.js";
 import type { PlausibleClient, PlausibleQueryParams, PlausibleResponse } from "../plausible.js";
-import { toolErrorResult, UserFacingError } from "../errors.js";
-import { recordMcpClientInfo } from "../mcp-telemetry.js";
+import { toolHandler, UserFacingError } from "../errors.js";
 import {
   siteIdSchemaFor,
   dateRangeSchema,
@@ -15,20 +14,11 @@ import {
   DEFAULT_METRICS,
   buildQueryFilters,
   queryWarnings,
+  resolveSiteId,
 } from "../schemas.js";
-import { resolveSiteId } from "./get-timeseries.js";
 
 /** Each requested metric's aggregate value for one period. */
 type PeriodMetrics = Record<string, MetricValue>;
-/** Each metric's change from period_a to period_b. */
-type PeriodDeltas = Record<string, { absolute: number | null; percent: number | null }>;
-
-type PeriodComparison = {
-  period_a: { range: string; metrics: PeriodMetrics };
-  period_b: { range: string; metrics: PeriodMetrics };
-  deltas: PeriodDeltas;
-  notes?: string[];
-};
 
 const nullableNumber = z.union([z.number(), z.null()]);
 const periodSchema = z.object({
@@ -38,7 +28,6 @@ const periodSchema = z.object({
     .describe("Aggregate value per requested metric for this period"),
 });
 
-/** `outputSchema` for compare_periods — two period aggregates plus per-metric deltas. */
 export const comparePeriodsOutputSchema = z.object({
   notes: z.array(z.string()).optional(),
   period_a: periodSchema,
@@ -85,7 +74,7 @@ function addDays(date: string, days: number): string {
 }
 
 /** "day" (today so far), "Nh" and datetime pairs; everything else covers whole days. */
-export function isSubDayRange(range: string): boolean {
+function isSubDayRange(range: string): boolean {
   return range === "day" || /^\d+h$/.test(range) || range.includes("T");
 }
 
@@ -201,51 +190,37 @@ export function register(
         property_filters: propertyFiltersSchema,
       }),
     },
-    async (args, ctx) => {
-      recordMcpClientInfo(ctx);
-      try {
-        const siteId = resolveSiteId(args.site_id, defaultSiteId);
-        const metrics = args.metrics ?? DEFAULT_METRICS;
+    toolHandler("compare_periods", offerFeedback, async (args) => {
+      const metrics = args.metrics ?? DEFAULT_METRICS;
+      const queryBase = {
+        site_id: resolveSiteId(args.site_id, defaultSiteId),
+        metrics,
+        filters: buildQueryFilters(args),
+      };
+      const { periodA, responseA, responseB } = await readPeriods(client, queryBase, args);
+      const metricsA = extractAggregateMetrics(responseA, metrics);
+      const metricsB = extractAggregateMetrics(responseB, metrics);
 
-        const filters = buildQueryFilters(args);
-
-        const queryBase = {
-          site_id: siteId,
-          metrics,
-          filters,
-        };
-
-        const { periodA, responseA, responseB } = await readPeriods(client, queryBase, args);
-
-        const metricsA = extractAggregateMetrics(responseA, metrics);
-        const metricsB = extractAggregateMetrics(responseB, metrics);
-
-        const notes = [...new Set([...queryWarnings(responseA), ...queryWarnings(responseB)])];
-        for (const key of metrics) {
-          if (
-            metricsA[key] != null &&
-            metricsB[key] != null &&
-            currencyOf(metricsA[key]) !== currencyOf(metricsB[key])
-          ) {
-            notes.push(
-              key + " has different currencies across periods; its change is unavailable.",
-            );
-          }
+      const notes = [...new Set([...queryWarnings(responseA), ...queryWarnings(responseB)])];
+      for (const key of metrics) {
+        if (
+          metricsA[key] != null &&
+          metricsB[key] != null &&
+          currencyOf(metricsA[key]) !== currencyOf(metricsB[key])
+        ) {
+          notes.push(key + " has different currencies across periods; its change is unavailable.");
         }
-        const comparison: PeriodComparison = {
-          ...(notes.length && { notes }),
-          period_a: { range: periodA, metrics: metricsA },
-          period_b: { range: args.period_b, metrics: metricsB },
-          deltas: computeDeltas(metrics, metricsA, metricsB),
-        };
-
-        return {
-          content: [{ type: "text" as const, text: JSON.stringify(comparison, null, 2) }],
-          structuredContent: comparison,
-        };
-      } catch (error) {
-        return toolErrorResult(error, "compare_periods", offerFeedback);
       }
-    },
+      const comparison = {
+        ...(notes.length && { notes }),
+        period_a: { range: periodA, metrics: metricsA },
+        period_b: { range: args.period_b, metrics: metricsB },
+        deltas: computeDeltas(metrics, metricsA, metricsB),
+      };
+      return {
+        content: [{ type: "text", text: JSON.stringify(comparison, null, 2) }],
+        structuredContent: comparison,
+      };
+    }),
   );
 }

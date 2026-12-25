@@ -1,16 +1,6 @@
 import { z } from "zod";
 import type { JsonObject, JsonValue } from "./json.js";
 
-export interface PlausibleQueryParams {
-  site_id: string;
-  metrics: string[];
-  date_range: string;
-  dimensions?: string[];
-  filters?: unknown[];
-  pagination?: { limit: number; offset?: number };
-  order_by?: [string, "asc" | "desc"][];
-}
-
 export const revenueSchema = z.object({
   value: z.number(),
   currency: z.string(),
@@ -60,13 +50,6 @@ export function parsePlausibleErrorDetail(body: string): string | undefined {
     : detail;
 }
 
-/**
- * `message` stays status-only because `reportToolError` captures this exception for 5xx, and
- * Sentry redacts neither exception messages nor enumerable error properties. An upstream error
- * can reflect the request back — a filter value, a site id — so the detail is kept off the
- * exception surface entirely and handed to the caller separately. `detail` is non-enumerable
- * so a serializer walking the error cannot pick it up either.
- */
 /** Plausible's largest pagination limit, and its default: a query returns at most this many rows. */
 export const PLAUSIBLE_MAX_ROWS = 10_000;
 
@@ -78,6 +61,13 @@ export class PlausibleUnreachableError extends Error {
   }
 }
 
+/**
+ * `message` stays status-only because `reportToolError` captures this exception for 5xx, and
+ * Sentry redacts neither exception messages nor enumerable error properties. An upstream error
+ * can reflect the request back — a filter value, a site id — so the detail is kept off the
+ * exception surface entirely and handed to the caller separately. `detail` is non-enumerable
+ * so a serializer walking the error cannot pick it up either.
+ */
 export class PlausibleApiError extends Error {
   readonly detail: string | undefined;
 
@@ -136,10 +126,10 @@ export interface PlausibleQueryBody {
   };
 }
 
-export interface PlausibleClientConfig {
-  apiKey: string;
-  baseUrl?: string;
-}
+/** A query from a named tool: `date_range` in the tools' own string form, encoded on send. */
+export type PlausibleQueryParams = Omit<PlausibleQueryBody, "date_range" | "include"> & {
+  date_range: string;
+};
 
 const MS_PER_HOUR = 3_600_000;
 
@@ -163,7 +153,7 @@ export class PlausibleClient {
   private readonly apiKey: string;
   private readonly baseUrl: string;
 
-  constructor(config: PlausibleClientConfig) {
+  constructor(config: { apiKey: string; baseUrl?: string }) {
     this.apiKey = config.apiKey;
     const raw = (config.baseUrl ?? "https://plausible.io").replace(/\/$/, "");
     const parsed = new URL(raw);
@@ -176,30 +166,21 @@ export class PlausibleClient {
     this.baseUrl = raw;
   }
 
-  async query(params: PlausibleQueryParams): Promise<PlausibleResponse> {
-    const body: PlausibleQueryBody = {
-      site_id: params.site_id,
-      metrics: params.metrics,
-      date_range: encodeDateRange(params.date_range),
-    };
-
-    if (params.dimensions?.length) {
-      body.dimensions = params.dimensions;
-    }
-
-    if (params.filters?.length) {
-      body.filters = params.filters;
-    }
-
-    if (params.pagination) {
-      body.pagination = params.pagination;
-    }
-
-    if (params.order_by?.length) {
-      body.order_by = params.order_by;
-    }
-
-    return this.queryBody(body);
+  /** Sends an empty dimensions, filters or order_by list as absent. */
+  async query({
+    date_range,
+    dimensions,
+    filters,
+    order_by,
+    ...rest
+  }: PlausibleQueryParams): Promise<PlausibleResponse> {
+    return this.queryBody({
+      ...rest,
+      date_range: encodeDateRange(date_range),
+      ...(dimensions?.length && { dimensions }),
+      ...(filters?.length && { filters }),
+      ...(order_by?.length && { order_by }),
+    });
   }
 
   async metadata(

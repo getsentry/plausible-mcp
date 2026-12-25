@@ -1,10 +1,8 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { PlausibleClient } from "../plausible.js";
-import { siteIdSchemaFor } from "../schemas.js";
-import { resolveSiteId } from "./get-timeseries.js";
-import { toolErrorResult, UserFacingError } from "../errors.js";
-import { recordMcpClientInfo } from "../mcp-telemetry.js";
+import { resolveSiteId, siteIdSchemaFor } from "../schemas.js";
+import { toolHandler, UserFacingError } from "../errors.js";
 
 const annotations = { readOnlyHint: true, idempotentHint: true, openWorldHint: true };
 const cursor = z
@@ -46,18 +44,13 @@ export function registerSites(server: McpServer, client: PlausibleClient, offerF
       inputSchema: z.strictObject({ after: cursor }),
       outputSchema: sitesSchema,
     },
-    async ({ after }, ctx) => {
-      recordMcpClientInfo(ctx);
-      try {
-        const result = sitesSchema.parse(await client.metadata("sites", pageParams(after)));
-        return {
-          structuredContent: result,
-          content: [{ type: "text", text: JSON.stringify(result) }],
-        };
-      } catch (error) {
-        return toolErrorResult(error, "list_sites", offerFeedback);
-      }
-    },
+    toolHandler("list_sites", offerFeedback, async ({ after }) => {
+      const result = sitesSchema.parse(await client.metadata("sites", pageParams(after)));
+      return {
+        structuredContent: result,
+        content: [{ type: "text", text: JSON.stringify(result) }],
+      };
+    }),
   );
 }
 
@@ -81,25 +74,20 @@ export function registerMetadata(
       }),
       outputSchema: metadataSchema,
     },
-    async (args, ctx) => {
-      recordMcpClientInfo(ctx);
-      try {
-        const site = resolveSiteId(args.site_id, defaultSiteId);
-        if (args.kind === "custom_properties" && args.after)
-          throw new UserFacingError("Custom properties have no pagination cursor.");
-        const params = args.kind === "goals" ? pageParams(args.after) : new URLSearchParams();
-        params.set("site_id", site);
-        const result =
-          args.kind === "goals"
-            ? goalsSchema.parse(await client.metadata("goals", params))
-            : propsSchema.parse(await client.metadata("custom-props", params));
-        return {
-          structuredContent: result,
-          content: [{ type: "text", text: JSON.stringify(result) }],
-        };
-      } catch (error) {
-        return toolErrorResult(error, "get_site_metadata", offerFeedback);
-      }
-    },
+    toolHandler("get_site_metadata", offerFeedback, async (args) => {
+      const site = resolveSiteId(args.site_id, defaultSiteId);
+      if (args.kind === "custom_properties" && args.after)
+        throw new UserFacingError("Custom properties have no pagination cursor.");
+      const params = args.kind === "goals" ? pageParams(args.after) : new URLSearchParams();
+      params.set("site_id", site);
+      const result =
+        args.kind === "goals"
+          ? goalsSchema.parse(await client.metadata("goals", params))
+          : propsSchema.parse(await client.metadata("custom-props", params));
+      return {
+        structuredContent: result,
+        content: [{ type: "text", text: JSON.stringify(result) }],
+      };
+    }),
   );
 }

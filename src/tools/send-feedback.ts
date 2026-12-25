@@ -10,10 +10,8 @@ import { anonymizeEventWithoutEmail, scrubFeedbackText } from "../redaction.js";
 const FEEDBACK_MAX_LENGTH = 4096;
 
 /**
- * Lets the calling agent file feedback about this MCP server into Sentry User Feedback,
- * linked to the active trace. Registered only when the hosting entry point runs with Sentry
- * (`ServerConfig.enableFeedbackTool`) — without an initialized SDK the feedback would go
- * nowhere, so the tool is hidden rather than silently dropping submissions.
+ * Files the calling agent's feedback as Sentry User Feedback, linked to the active trace.
+ * Registered only where Sentry runs (`ServerConfig.enableFeedbackTool`).
  *
  * Keep the kind/impact values and the `mcp_agent` source in step with getsentry/sentry-mcp's
  * `submit_feedback_to_sentry_team`, so reports from both servers triage the same way.
@@ -81,7 +79,7 @@ export function register(server: McpServer, apiKey: string) {
 
       const result = { feedback_id: feedbackId };
       return {
-        content: [{ type: "text" as const, text: JSON.stringify(result) }],
+        content: [{ type: "text", text: JSON.stringify(result) }],
         structuredContent: result,
       };
     },
