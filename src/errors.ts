@@ -1,5 +1,7 @@
 import * as Sentry from "@sentry/cloudflare";
+import type { ServerContext } from "@modelcontextprotocol/server";
 import { PlausibleApiError, PlausibleUnreachableError } from "./plausible.js";
+import { recordMcpClientInfo } from "./mcp-telemetry.js";
 
 export const TOOL_NAMES = [
   "get_timeseries",
@@ -21,7 +23,7 @@ export class UserFacingError extends Error {
   }
 }
 
-export type ToolErrorCode =
+type ToolErrorCode =
   | "invalid_input"
   | "unauthorized"
   | "rate_limited"
@@ -30,7 +32,7 @@ export type ToolErrorCode =
   | "internal";
 
 /** Machine-readable failure description, returned as JSON in the second text block. */
-export interface ToolErrorInfo {
+interface ToolErrorInfo {
   code: ToolErrorCode;
   message: string;
   retryable: boolean;
@@ -133,5 +135,21 @@ export function toolErrorResult(cause: unknown, toolName: ToolName, offerFeedbac
       { type: "text" as const, text: JSON.stringify({ error: info }) },
     ],
     isError: true,
+  };
+}
+
+/** A tool callback that runs `run` and returns anything it throws as the tool's error result. */
+export function toolHandler<Args, Result>(
+  toolName: ToolName,
+  offerFeedback: boolean,
+  run: (args: Args) => Promise<Result>,
+) {
+  return async (args: Args, ctx: ServerContext) => {
+    recordMcpClientInfo(ctx);
+    try {
+      return await run(args);
+    } catch (error) {
+      return toolErrorResult(error, toolName, offerFeedback);
+    }
   };
 }

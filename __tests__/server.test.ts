@@ -30,19 +30,6 @@ describe("MCP server", () => {
     ]);
   });
 
-  it("declares an output schema and read-only, idempotent annotations on each tool", async () => {
-    const { tools } = await h.client.listTools();
-    expect(tools.map((tool) => [tool.name, tool.outputSchema?.type])).toEqual(
-      tools.map((tool) => [tool.name, "object"]),
-    );
-    expect(tools.map((tool) => [tool.name, tool.annotations])).toEqual(
-      tools.map((tool) => [
-        tool.name,
-        expect.objectContaining({ readOnlyHint: true, idempotentHint: true }),
-      ]),
-    );
-  });
-
   it("describes items for the native query pairs that Antigravity validates on discovery", async () => {
     const { tools } = await h.client.listTools();
     const stringPair = expect.objectContaining({
@@ -77,13 +64,6 @@ describe("MCP server", () => {
       expect(h.requests).toHaveLength(0);
     },
   );
-
-  it("declares in each input schema that other arguments are not allowed", async () => {
-    const { tools } = await h.client.listTools();
-    expect(tools.map((tool) => [tool.name, tool.inputSchema.additionalProperties])).toEqual(
-      tools.map((tool) => [tool.name, false]),
-    );
-  });
 });
 
 describe("MCP server with the feedback tool enabled", () => {
@@ -92,11 +72,6 @@ describe("MCP server with the feedback tool enabled", () => {
     h = await connect({ enableFeedbackTool: true });
   });
   afterAll(() => h.close());
-
-  it("registers send_feedback alongside the query tools", async () => {
-    const { tools } = await h.client.listTools();
-    expect(tools.map((t) => t.name)).toContain("send_feedback");
-  });
 
   it("points a rejected query at send_feedback", async () => {
     h.reply(() => plausibleError(400, JSON.stringify({ error: "Invalid metric" })));

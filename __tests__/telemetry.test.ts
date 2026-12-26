@@ -7,7 +7,6 @@ import {
   classifyRoute,
   resolveClientFamily,
   rootSampleRate,
-  statusClass,
   errorDropReason,
   isMcpClientRejection,
   isKnownMcpMethod,
@@ -16,35 +15,16 @@ import {
 } from "../src/telemetry.js";
 
 describe("classifyRoute", () => {
-  it("tracks the two real endpoints and their subpaths", () => {
-    expect(classifyRoute("/mcp")).toEqual({ group: "mcp", route: "/mcp" });
-    expect(classifyRoute("/mcp/")).toEqual({ group: "mcp", route: "/mcp" });
-    expect(classifyRoute("/internal")).toEqual({
-      group: "internal",
-      route: "/internal",
-    });
-    expect(classifyRoute("/internal/foo")).toEqual({
-      group: "internal",
-      route: "/internal",
-    });
-  });
-
-  it("returns null for scanner/background-radiation paths", () => {
-    for (const p of [
-      "/",
-      "/.env",
-      "/.git/config",
-      "/wp-admin/admin-ajax.php",
-      "/favicon.ico",
-      "/nuclei.svg",
-    ]) {
-      expect(classifyRoute(p)).toBeNull();
-    }
-  });
-
-  it("does not treat lookalike prefixes as tracked", () => {
-    expect(classifyRoute("/mcpx")).toBeNull();
-    expect(classifyRoute("/internalstuff")).toBeNull();
+  it("tracks exactly /mcp, /internal and the paths under them", () => {
+    const segment = fc.constantFrom("mcp", "internal", "mcpx", "internalstuff", ".env", "foo", "");
+    fc.assert(
+      fc.property(fc.array(segment, { minLength: 1, maxLength: 3 }), (segments) => {
+        const tracked = segments[0] === "mcp" || segments[0] === "internal";
+        expect(classifyRoute(`/${segments.join("/")}`)).toEqual(
+          tracked ? { group: segments[0], route: `/${segments[0]}` } : null,
+        );
+      }),
+    );
   });
 });
 
@@ -125,21 +105,7 @@ describe("classifyMcpMethod", () => {
   });
 });
 
-describe("statusClass", () => {
-  it("buckets by hundreds", () => {
-    expect(statusClass(200)).toBe("2xx");
-    expect(statusClass(404)).toBe("4xx");
-    expect(statusClass(503)).toBe("5xx");
-  });
-});
-
 describe("resolveClientFamily", () => {
-  it("returns unknown for a missing UA", () => {
-    expect(resolveClientFamily(null)).toBe("unknown");
-    expect(resolveClientFamily(undefined)).toBe("unknown");
-    expect(resolveClientFamily("")).toBe("unknown");
-  });
-
   it("buckets known clients by user-agent", () => {
     expect(resolveClientFamily("claude-code/1.2.3")).toBe("claude-code");
     expect(resolveClientFamily("Cursor/0.4")).toBe("cursor");
@@ -173,6 +139,8 @@ describe("resolveClientFamily", () => {
         expect(families).toContain(resolveClientFamily(userAgent));
       }),
     );
+    expect(resolveClientFamily(null)).toBe("unknown");
+    expect(resolveClientFamily("")).toBe("unknown");
     // A caller-chosen name like the monitor's "healthcheck" never becomes its own value.
     expect(resolveClientFamily("healthcheck")).toBe("other");
   });

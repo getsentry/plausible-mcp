@@ -6,10 +6,9 @@ import {
   VALID_METRICS,
   queryResultOutputSchema,
   buildQueryStructuredContent,
+  resolveSiteId,
 } from "../schemas.js";
-import { resolveSiteId } from "./get-timeseries.js";
-import { recordMcpClientInfo } from "../mcp-telemetry.js";
-import { toolErrorResult, UserFacingError } from "../errors.js";
+import { toolHandler, UserFacingError } from "../errors.js";
 import statsQueryReference from "../stats-query-reference.cjs";
 
 const schemaText = JSON.stringify(statsQueryReference);
@@ -130,31 +129,26 @@ export function registerAdvanced(
       inputSchema: advancedInput(defaultSiteId),
       outputSchema: advancedResult,
     },
-    async (args, ctx) => {
-      recordMcpClientInfo(ctx);
-      try {
-        if (JSON.stringify(args).length > 32_768)
-          throw new UserFacingError("Reduce the size of the Stats query to 32,768 characters.");
-        const site_id = resolveSiteId(args.site_id, defaultSiteId);
-        const limit = args.pagination?.limit ?? 50;
-        const offset = args.pagination?.offset ?? 0;
-        const response = await client.queryBody({
-          ...args,
-          site_id,
-          order_by: pagedOrder(args),
-          pagination: { limit: limit + 1, offset },
-        });
-        const structuredContent = advancedPage(response, args.metrics, args.dimensions ?? [], {
-          limit,
-          offset,
-        });
-        return {
-          structuredContent,
-          content: [{ type: "text", text: JSON.stringify(structuredContent) }],
-        };
-      } catch (error) {
-        return toolErrorResult(error, "query_stats", offerFeedback);
-      }
-    },
+    toolHandler("query_stats", offerFeedback, async (args) => {
+      if (JSON.stringify(args).length > 32_768)
+        throw new UserFacingError("Reduce the size of the Stats query to 32,768 characters.");
+      const site_id = resolveSiteId(args.site_id, defaultSiteId);
+      const limit = args.pagination?.limit ?? 50;
+      const offset = args.pagination?.offset ?? 0;
+      const response = await client.queryBody({
+        ...args,
+        site_id,
+        order_by: pagedOrder(args),
+        pagination: { limit: limit + 1, offset },
+      });
+      const structuredContent = advancedPage(response, args.metrics, args.dimensions ?? [], {
+        limit,
+        offset,
+      });
+      return {
+        structuredContent,
+        content: [{ type: "text", text: JSON.stringify(structuredContent) }],
+      };
+    }),
   );
 }

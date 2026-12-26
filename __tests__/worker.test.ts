@@ -1,12 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { clearCertsCache } from "../src/cf-access.js";
 import type { Env } from "../src/env.js";
 import {
   makeValidJwt,
   stubUpstream,
   timeseries,
-  toolsList,
+  mcpPost,
   workerClient,
   workerFetch,
   WORKER_ENV,
@@ -31,28 +30,13 @@ describe("MCP Worker entry", () => {
   });
 
   it("returns a bearer challenge for BYOK authentication failures", async () => {
-    const missing = await workerFetch(
-      new Request("https://test.local/mcp", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
-      }),
-    );
+    const missing = await workerFetch(mcpPost("/mcp", {}));
     expect(missing.status).toBe(401);
     expect(missing.headers.get("WWW-Authenticate")).toBe(
       'Bearer realm="plausible-mcp", error="invalid_request"',
     );
 
-    const tooShort = await workerFetch(
-      new Request("https://test.local/mcp", {
-        method: "POST",
-        headers: {
-          Authorization: "Bearer short",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
-      }),
-    );
+    const tooShort = await workerFetch(mcpPost("/mcp", { Authorization: "Bearer short" }));
     expect(tooShort.status).toBe(401);
     expect(tooShort.headers.get("WWW-Authenticate")).toBe(
       'Bearer realm="plausible-mcp", error="invalid_token"',
@@ -110,30 +94,14 @@ describe("MCP Worker entry", () => {
       status: 500,
     },
   ])("answers a request with $label", async ({ path = "/mcp", headers, env = {}, status }) => {
-    const envOverride = env;
-    const response = await workerFetch(
-      new Request(`https://test.local${path}`, {
-        method: "POST",
-        headers: {
-          Accept: "application/json, text/event-stream",
-          "Content-Type": "application/json",
-          ...headers,
-        },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
-      }),
-      { ...WORKER_ENV, ...envOverride },
-    );
+    const response = await workerFetch(mcpPost(path, headers), { ...WORKER_ENV, ...env });
 
     expect(response.status).toBe(status);
   });
 
   it("lets a listed browser Origin reach the /internal Access check", async () => {
     const response = await workerFetch(
-      new Request("https://test.local/internal", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Origin: "https://browser.example" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
-      }),
+      mcpPost("/internal", { Origin: "https://browser.example" }),
       { ...WORKER_ENV, MCP_ALLOWED_ORIGIN_HOSTNAMES: "browser.example" },
     );
 
@@ -142,19 +110,8 @@ describe("MCP Worker entry", () => {
   });
 
   it("serves modern and legacy clients from the BYOK endpoint", async () => {
-    const makeTransport = () =>
-      new StreamableHTTPClientTransport(new URL("https://test.local/mcp"), {
-        requestInit: { headers: { Authorization: "Bearer test-key-123" } },
-        fetch: (url, init) => workerFetch(new Request(url, init)),
-      });
-    const modern = new Client(
-      { name: "worker-modern-test", version: "0.0.1" },
-      { versionNegotiation: { mode: { pin: "2026-07-28" } } },
-    );
-    const legacy = new Client({ name: "worker-legacy-test", version: "0.0.1" });
-
-    try {
-      await modern.connect(makeTransport());
+    const byok = { Authorization: "Bearer test-key-123" };
+    await workerClient("/mcp", byok, { modern: true }).use(async (modern) => {
       expect(modern.getProtocolEra()).toBe("modern");
       const { tools } = await modern.listTools();
       expect(tools).toHaveLength(9);
@@ -192,14 +149,11 @@ describe("MCP Worker entry", () => {
           },
         ],
       });
-
-      await legacy.connect(makeTransport());
+    });
+    await workerClient("/mcp", byok).use(async (legacy) => {
       expect(legacy.getProtocolEra()).toBe("legacy");
       expect((await legacy.listTools()).tools).toHaveLength(9);
-    } finally {
-      await modern.close();
-      await legacy.close();
-    }
+    });
   });
 });
 
@@ -225,20 +179,12 @@ describe("public landing hostname", () => {
     expect((await read("https://test.local/unknown")).status).toBe(404);
     expect((await read("https://elsewhere.example/")).status).toBe(404);
   });
-  it("applies the rate limiter to untracked paths too", async () => {
-    const response = await workerFetch(new Request("https://test.local/wp-admin"), {
-      ...WORKER_ENV,
-      RATE_LIMITER: { limit: () => Promise.resolve({ success: false }) },
-    });
-    expect(response.status).toBe(429);
-  });
-
-  it("applies the existing rate limiter to the public page", async () => {
-    const response = await workerFetch(new Request("https://test.local/"), {
-      ...env,
-      RATE_LIMITER: { limit: () => Promise.resolve({ success: false }) },
-    });
-    expect(response.status).toBe(429);
+  it("applies the rate limiter to the public page and to untracked paths", async () => {
+    const limited = { ...env, RATE_LIMITER: { limit: () => Promise.resolve({ success: false }) } };
+    for (const path of ["/", "/wp-admin"]) {
+      const response = await workerFetch(new Request(`https://test.local${path}`), limited);
+      expect(response.status).toBe(429);
+    }
   });
 });
 
@@ -275,16 +221,15 @@ describe("Worker endpoints end to end", () => {
     const { jwt, jwk } = await makeValidJwt();
     const upstream = stubUpstream(jwk);
     const env = { ...WORKER_ENV, PLAUSIBLE_API_KEY: "shared-key-1234" } satisfies Env;
-    const internal = workerClient("/internal", { "Cf-Access-Jwt-Assertion": jwt }, env);
-    try {
-      await internal.connect();
-      const { tools } = await internal.client.listTools();
+    await workerClient(
+      "/internal",
+      { "Cf-Access-Jwt-Assertion": jwt },
+      { send: (request) => workerFetch(request, env) },
+    ).use(async (client) => {
+      const { tools } = await client.listTools();
       expect(tools.map((tool) => tool.name)).not.toContain("list_sites");
-      const result = await internal.client.callTool(timeseries);
-      expect(result.isError).toBeFalsy();
-    } finally {
-      await internal.client.close();
-    }
+      expect((await client.callTool(timeseries)).isError).toBeFalsy();
+    });
 
     expect(upstream.plausibleAuth).toEqual(["Bearer shared-key-1234"]);
   });
@@ -295,7 +240,7 @@ describe("Worker endpoints end to end", () => {
     ["no Access verification config", {}, { CF_ACCESS_TEAM_DOMAIN: undefined }, 500],
   ])("refuses /internal with %s", async (_case, headers, envOverride, status) => {
     stubUpstream();
-    const response = await workerFetch(toolsList("/internal", headers), {
+    const response = await workerFetch(mcpPost("/internal", headers), {
       ...WORKER_ENV,
       PLAUSIBLE_API_KEY: "shared-key-1234",
       ...envOverride,
@@ -308,7 +253,7 @@ describe("Worker endpoints end to end", () => {
     const { jwt, jwk } = await makeValidJwt();
     const upstream = stubUpstream(jwk);
 
-    const response = await workerFetch(toolsList("/internal", { "Cf-Access-Jwt-Assertion": jwt }));
+    const response = await workerFetch(mcpPost("/internal", { "Cf-Access-Jwt-Assertion": jwt }));
 
     expect(response.status).toBe(500);
     expect(upstream.plausibleAuth).toEqual([]);
@@ -322,11 +267,8 @@ describe("Worker endpoints end to end", () => {
     ["an 8-character key", "Bearer 12345678", 200],
   ])("answers /mcp with %s", async (_case, authorization, status) => {
     stubUpstream();
-    const response = await workerFetch(toolsList("/mcp", { Authorization: authorization }));
+    const response = await workerFetch(mcpPost("/mcp", { Authorization: authorization }));
 
     expect(response.status).toBe(status);
   });
-
-  // Regression (2a69caf): a failure inside the MCP handler reached no one. Plausible base URLs
-  // must be HTTPS, so an HTTP one makes server creation throw inside the handler.
 });

@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { JsonObject } from "../src/json.js";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { AccessConfig } from "../src/cf-access.js";
-import { workerHandler } from "../src/worker.js";
+import instrumentedWorker, { workerHandler } from "../src/worker.js";
 import type { Env } from "../src/env.js";
 
 export const TEAM_DOMAIN = "https://sentry.cloudflareaccess.com";
@@ -23,11 +23,18 @@ export const WORKER_ENV = {
   MCP_ALLOWED_HOSTNAMES: "test.local",
 } satisfies Env;
 
+function withHost(request: Request): Request {
+  if (!request.headers.has("Host")) request.headers.set("Host", new URL(request.url).host);
+  return request;
+}
+
 export function workerFetch(request: Request, env: Env = WORKER_ENV): Promise<Response> {
-  if (!request.headers.has("Host")) {
-    request.headers.set("Host", new URL(request.url).host);
-  }
-  return workerHandler.fetch(request, env, executionContext().ctx);
+  return workerHandler.fetch(withHost(request), env, executionContext().ctx);
+}
+
+/** The Worker as deployed, wrapped by Sentry, which reports when `env` has a SENTRY_DSN. */
+export function instrumentedFetch(env: Env, ctx: ExecutionContext) {
+  return (request: Request) => instrumentedWorker.fetch(withHost(request), env, ctx);
 }
 
 /** An ExecutionContext that keeps waitUntil promises, so a test can wait for Sentry's flush. */
@@ -41,9 +48,8 @@ export function executionContext() {
   return {
     // SAFETY: the Worker and Sentry's withSentry call only waitUntil and passThroughOnException.
     ctx: ctx as ExecutionContext,
-    pending,
     /** Wait for every waitUntil promise, including ones added while waiting. */
-    async drain() {
+    drain: async () => {
       for (let i = 0; i < pending.length; i++) await pending[i];
       pending.length = 0;
     },
@@ -51,11 +57,11 @@ export function executionContext() {
 }
 
 /** The JOSE header and claims these tests sign; undefined leaves a field out. */
-export interface JwtHeader {
+interface JwtHeader {
   alg?: string;
   kid?: string;
 }
-export interface JwtClaims {
+interface JwtClaims {
   email?: string;
   common_name?: string;
   aud?: string | string[];
@@ -64,8 +70,12 @@ export interface JwtClaims {
   iat?: number;
 }
 
-export function base64Url(obj: JwtHeader | JwtClaims): string {
-  return btoa(JSON.stringify(obj)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+function base64UrlText(text: string): string {
+  return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function base64Url(obj: JwtHeader | JwtClaims): string {
+  return base64UrlText(JSON.stringify(obj));
 }
 
 export async function generateKeyPair() {
@@ -90,11 +100,7 @@ export async function signJwt(
   const payloadB64 = base64Url(payload);
   const data = new TextEncoder().encode(`${headerB64}.${payloadB64}`);
   const sig = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", privateKey, data);
-  const sigB64 = btoa(String.fromCharCode(...new Uint8Array(sig)))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-  return `${headerB64}.${payloadB64}.${sigB64}`;
+  return `${headerB64}.${payloadB64}.${base64UrlText(String.fromCharCode(...new Uint8Array(sig)))}`;
 }
 
 export async function makeValidJwt(
@@ -160,10 +166,11 @@ export function exportedSpans(envelopes: string[]): JsonObject[] {
 
 /**
  * Stands in for everything the Worker reaches over the network: the Access JWKS, Plausible
- * (recording the Authorization header each query carries) and a Sentry ingest host.
+ * (recording each request's URL and Authorization header) and a Sentry ingest host.
  */
 export function stubUpstream(jwk?: JsonWebKey) {
   const plausibleAuth: string[] = [];
+  const plausibleUrls: URL[] = [];
   const envelopes: string[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const request = input instanceof Request ? input : new Request(input, init);
@@ -171,6 +178,10 @@ export function stubUpstream(jwk?: JsonWebKey) {
     if (url.pathname === "/cdn-cgi/access/certs" && jwk) return Response.json({ keys: [jwk] });
     if (url.hostname === "plausible.io") {
       plausibleAuth.push(request.headers.get("Authorization") ?? "");
+      plausibleUrls.push(url);
+      if (url.pathname === "/api/v1/sites/goals") {
+        return Response.json({ goals: [], meta: { after: null } });
+      }
       return Response.json({
         results: [{ dimensions: ["2026-07-30"], metrics: [1, 2, 3, 4] }],
         meta: {},
@@ -183,16 +194,43 @@ export function stubUpstream(jwk?: JsonWebKey) {
     }
     throw new Error(`Unexpected fetch in test: ${request.url}`);
   });
-  return { plausibleAuth, envelopes };
+  return { plausibleAuth, plausibleUrls, envelopes };
 }
 
-export function workerClient(path: string, headers: Record<string, string>, env: Env = WORKER_ENV) {
+interface WorkerClientOptions {
+  /** How a request reaches the Worker; the uninstrumented handler by default. */
+  send?: (request: Request) => Promise<Response>;
+  info?: { name: string; version: string; title?: string };
+  /** Pin the 2026-07-28 protocol instead of the legacy handshake. */
+  modern?: boolean;
+}
+
+export function workerClient(
+  path: string,
+  headers: Record<string, string>,
+  { send = workerFetch, info, modern = false }: WorkerClientOptions = {},
+) {
   const transport = new StreamableHTTPClientTransport(new URL(`https://test.local${path}`), {
     requestInit: { headers },
-    fetch: (url, init) => workerFetch(new Request(url, init), env),
+    fetch: (url, init) => send(new Request(url, init)),
   });
-  const client = new Client({ name: "worker-e2e", version: "0.0.1" });
-  return { client, connect: () => client.connect(transport) };
+  const client = new Client(
+    info ?? { name: "worker-e2e", version: "0.0.1" },
+    modern ? { versionNegotiation: { mode: { pin: "2026-07-28" } } } : undefined,
+  );
+  return {
+    client,
+    connect: () => client.connect(transport),
+    /** Connect, run, and close the client whatever happens. */
+    async use<T>(run: (client: Client) => Promise<T>) {
+      try {
+        await client.connect(transport);
+        await run(client);
+      } finally {
+        await client.close();
+      }
+    },
+  };
 }
 
 export const timeseries = {
@@ -200,14 +238,22 @@ export const timeseries = {
   arguments: { site_id: "example.com", date_range: "7d" },
 };
 
-export function toolsList(path: string, headers: Record<string, string>) {
+/** A JSON-RPC POST as an MCP client sends it; tools/list unless a body is given. */
+export function mcpPost(
+  path: string,
+  headers: Record<string, string>,
+  body: JsonObject = { jsonrpc: "2.0", id: 1, method: "tools/list" },
+) {
+  const text = JSON.stringify(body);
   return new Request(`https://test.local${path}`, {
     method: "POST",
     headers: {
       Accept: "application/json, text/event-stream",
       "Content-Type": "application/json",
+      // The test runtime sets no Content-Length, and the Worker reads a body only with one.
+      "Content-Length": String(new TextEncoder().encode(text).length),
       ...headers,
     },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    body: text,
   });
 }

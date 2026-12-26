@@ -1,9 +1,8 @@
 // Its own file: a Sentry client that an earlier test initialized stays current for the rest
 // of a file, and a request without a DSN would report through it.
 import { expect, it, vi } from "vitest";
-import instrumentedWorker from "../src/worker.js";
 import type { Env } from "../src/env.js";
-import { executionContext } from "./worker-fixtures.js";
+import { executionContext, instrumentedFetch, mcpPost, WORKER_ENV } from "./worker-fixtures.js";
 
 // Regression (ea7490d): forks of this public repo once reported into our Sentry project.
 it("sends nothing to Sentry when no DSN is configured, even for a captured failure", async () => {
@@ -12,27 +11,15 @@ it("sends nothing to Sentry when no DSN is configured, even for a captured failu
     sent.push(new Request(input, init).url);
     return Promise.resolve(new Response(null, { status: 200 }));
   });
-  const { ctx, pending } = executionContext();
+  const { ctx, drain } = executionContext();
   // An HTTP Plausible base URL makes server creation throw, which is reported when Sentry runs.
-  const env = {
-    CF_ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",
-    CF_ACCESS_AUD: "aud",
-    MCP_ALLOWED_HOSTNAMES: "test.local",
-    PLAUSIBLE_BASE_URL: "http://plausible.example",
-  } satisfies Env;
-  const request = new Request("https://test.local/mcp", {
-    method: "POST",
-    headers: {
-      Host: "test.local",
-      Accept: "application/json, text/event-stream",
-      Authorization: "Bearer key-aaaa-1111",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
-  });
+  const env = { ...WORKER_ENV, PLAUSIBLE_BASE_URL: "http://plausible.example" } satisfies Env;
 
-  const response = await instrumentedWorker.fetch(request, env, ctx);
-  for (let i = 0; i < pending.length; i++) await pending[i];
+  const response = await instrumentedFetch(
+    env,
+    ctx,
+  )(mcpPost("/mcp", { Authorization: "Bearer key-aaaa-1111" }));
+  await drain();
 
   expect(response.status).toBe(500);
   expect(sent).toEqual([]);

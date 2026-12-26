@@ -1,4 +1,13 @@
-import { expect, hoverTimeAxis, preview, test, view } from "./ui-fixtures.mjs";
+import {
+  chooseTool,
+  expect,
+  hoverTimeAxis,
+  notifyApp,
+  preview,
+  test,
+  toolNames,
+  view,
+} from "./ui-fixtures.mjs";
 
 test("timeseries accepts keyboard and pointer input and pages all returned rows", async ({
   app,
@@ -56,14 +65,13 @@ test("breakdown and conversion bars retain their dimension labels and metric uni
   page,
   app,
 }) => {
-  const tool = page.getByRole("combobox", { name: "Tool", exact: true });
-  await tool.selectOption("get_breakdown");
+  await chooseTool(page, "get_breakdown");
   await expect(app.getByRole("heading")).toHaveText("Top pages");
   await expect(app.locator(".rank")).toHaveCount(5);
   await expect(app.locator(".rank").first()).toHaveText("/804");
   await app.getByRole("button", { name: "Data", exact: true }).click();
   await expect(app.getByText(/more rows are available/i)).toContainText("offset 5");
-  await tool.selectOption("get_conversions");
+  await chooseTool(page, "get_conversions");
   await expect(app.getByRole("heading")).toHaveText("Goal conversions");
   await expect(app.locator(".rank").first()).toHaveText("Signup · /pricing7.8%");
   await app.getByLabel("Metric").selectOption("events");
@@ -74,7 +82,7 @@ test("purchase revenue retains its currency in the ranked view and the table", a
   page,
   app,
 }) => {
-  await page.getByRole("combobox", { name: "Tool", exact: true }).selectOption("get_breakdown");
+  await chooseTool(page, "get_breakdown");
   await page.getByLabel("State").selectOption("Purchase revenue");
   await expect(app.locator(".rank strong")).toHaveText("$125.00 USD");
   await app.getByRole("button", { name: "Data", exact: true }).click();
@@ -84,7 +92,7 @@ test("purchase revenue retains its currency in the ranked view and the table", a
 for (const width of ["100%", "320px"]) {
   test("Top pages keeps its toolbar and results in place at " + width, async ({ page, app }) => {
     await page.getByLabel("Width").selectOption(width);
-    await page.getByRole("combobox", { name: "Tool", exact: true }).selectOption("get_breakdown");
+    await chooseTool(page, "get_breakdown");
     await expect(app.locator(".rank")).toHaveCount(5);
     const buttons = app.getByRole("group", { name: "Result view" });
     const initialButtons = await buttons.boundingBox();
@@ -100,25 +108,16 @@ for (const width of ["100%", "320px"]) {
 }
 
 test("site labels containing markup render literally", async ({ page, app }) => {
-  await page.getByRole("combobox", { name: "Tool", exact: true }).selectOption("get_breakdown");
+  await chooseTool(page, "get_breakdown");
   await expect(app.getByRole("heading")).toHaveText("Top pages");
-  await page.evaluate(() =>
-    document.querySelector("iframe").contentWindow.postMessage(
-      {
-        jsonrpc: "2.0",
-        method: "ui/notifications/tool-result",
-        params: {
-          content: [],
-          structuredContent: {
-            metrics: ["visitors"],
-            dimensions: ["event:page"],
-            results: [{ dimensions: ["/docs/<b>draft</b>"], metrics: [12] }],
-          },
-        },
-      },
-      "*",
-    ),
-  );
+  await notifyApp(page, "ui/notifications/tool-result", {
+    content: [],
+    structuredContent: {
+      metrics: ["visitors"],
+      dimensions: ["event:page"],
+      results: [{ dimensions: ["/docs/<b>draft</b>"], metrics: [12] }],
+    },
+  });
   await expect(app.locator(".rank-label")).toHaveText("/docs/<b>draft</b>");
   await expect(app.locator(".rank-label b")).toHaveCount(0);
 });
@@ -127,8 +126,7 @@ test("period comparison distinguishes percentage points, relative change and mis
   page,
   app,
 }) => {
-  const tool = page.getByRole("combobox", { name: "Tool", exact: true });
-  await tool.selectOption("compare_periods");
+  await chooseTool(page, "compare_periods");
   await expect(app.getByRole("heading")).toHaveText("Period comparison");
   await expect(app.locator(".value")).toHaveText(["2,710", "3,124"]);
   await expect(app.locator(".result")).toContainText("+414 (15.28%)");
@@ -171,16 +169,9 @@ for (const [label, middle] of [
 }
 
 test("each tool can show its pending, cancelled and failed states", async ({ page, app }) => {
-  const tool = page.getByRole("combobox", { name: "Tool", exact: true });
   const state = page.getByLabel("State");
-  for (const name of [
-    "get_timeseries",
-    "get_breakdown",
-    "get_conversions",
-    "compare_periods",
-    "send_feedback",
-  ]) {
-    await tool.selectOption(name);
+  for (const name of toolNames) {
+    await chooseTool(page, name);
     await state.selectOption("loading");
     await expect(app.locator('.result[aria-busy="true"]')).toHaveText(
       name === "send_feedback" ? "Sending feedback…" : "Loading results…",
@@ -203,7 +194,7 @@ test("each tool can show its pending, cancelled and failed states", async ({ pag
     }
   }
   // The successful feedback result shows the id Sentry returned.
-  await tool.selectOption("send_feedback");
+  await chooseTool(page, "send_feedback");
   await state.selectOption(await state.locator("option").first().getAttribute("value"));
   await expect(app.getByRole("heading")).toHaveText("Feedback received");
   const id = await page
@@ -220,7 +211,7 @@ test("daily comparison preserves missing days and reads both periods through the
   page,
   app,
 }) => {
-  await page.getByRole("combobox", { name: "Tool", exact: true }).selectOption("compare_periods");
+  await chooseTool(page, "compare_periods");
   await app.getByRole("button", { name: "Daily trend" }).click();
   const plot = app.getByRole("slider", { name: /by day of period/ });
   await expect(app.locator("input[type=range]")).toHaveCount(0);
@@ -306,7 +297,7 @@ test("a host without tool-call support still shows the comparison summary and ta
   page,
 }) => {
   await page.goto(preview + "?display-only");
-  await page.getByRole("combobox", { name: "Tool", exact: true }).selectOption("compare_periods");
+  await chooseTool(page, "compare_periods");
   const app = view(page);
   await expect(app.getByRole("heading")).toHaveText("Period comparison");
   await expect(app.getByRole("button", { name: "Daily trend" })).toBeHidden();
@@ -317,7 +308,7 @@ test("a host without tool-call support still shows the comparison summary and ta
 
 test("a comparison without its tool input offers no daily reads", async ({ page }) => {
   await page.goto(preview + "?no-input");
-  await page.getByRole("combobox", { name: "Tool", exact: true }).selectOption("compare_periods");
+  await chooseTool(page, "compare_periods");
   const app = view(page);
   await expect(app.getByRole("heading")).toHaveText("Period comparison");
   await expect(app.locator(".value")).toHaveText(["2,710", "3,124"]);
@@ -327,7 +318,7 @@ test("a comparison without its tool input offers no daily reads", async ({ page 
 test.describe("touch inspection", () => {
   test.use({ hasTouch: true });
   test("a tap selects a comparison day directly on the plot", async ({ page, app }) => {
-    await page.getByRole("combobox", { name: "Tool", exact: true }).selectOption("compare_periods");
+    await chooseTool(page, "compare_periods");
     await app.getByRole("button", { name: "Daily trend" }).tap();
     const plot = app.getByRole("slider", { name: /by day of period/ });
     const bounds = await plot.boundingBox();

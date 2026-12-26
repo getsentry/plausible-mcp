@@ -1,4 +1,4 @@
-// Runs in the resource. Only an explicit selection is shared with the host.
+// Shares the script scope of view.ts. Only an explicit selection is shared with the host.
 export const comparisonFollowup = String.raw`
   let hostCapabilities = {};
   let pinnedDay;

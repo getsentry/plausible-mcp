@@ -1,6 +1,4 @@
-// The data table, its paging, and the ranked bar chart for the analytics view script.
-// Runs inside the analytics resource, which has no network access. It shares the
-// script scope of view.ts, which inserts it.
+// Shares the script scope of view.ts, which inserts it.
 export const viewTables = String.raw`
   function table(headers, rows) {
     const wrap = node("div", undefined, "table-wrap"),

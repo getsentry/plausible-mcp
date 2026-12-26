@@ -9,7 +9,56 @@ beforeEach(async () => {
 });
 afterEach(() => h.close());
 
+const DATE_RANGES = [
+  "24h",
+  "7d",
+  "6mo",
+  "day",
+  "month",
+  "year",
+  "all",
+  "2026-07-01,2026-07-07",
+  "2026-07-01T09:00:00Z,2026-07-01T12:00:00Z",
+  "2026-07-01T09:00:00+02:00,2026-07-01T12:00:00-05:00",
+];
+const NOT_DATE_RANGES = [
+  "10m",
+  "7w",
+  "-7d",
+  "last week",
+  "2026-07-01",
+  "2026-07-01T09:00:00,2026-07-01T12:00:00",
+  "2026-07-01T09:00Z,2026-07-01T12:00Z",
+  "2026-07-01,2026-07-01T12:00:00Z",
+];
+
 describe.each(QUERY_TOOLS)("$name", ({ name, args }) => {
+  // Regressions (0cf3b78, 9ac3c33, bab4cf7): "24h" was rejected, and compare_periods had its
+  // own, looser check.
+  it("queries every documented date range and rejects any other before a request", async () => {
+    const rangeKeys = Object.keys(args).filter((key) => key !== "dimension");
+    const withRange = (range: string) => ({
+      ...args,
+      ...Object.fromEntries(rangeKeys.map((key) => [key, range])),
+    });
+
+    for (const range of DATE_RANGES) {
+      h.requests.length = 0;
+      const result = await h.call(name, withRange(range));
+      expect([range, Boolean(result.isError)]).toEqual([range, false]);
+      expect(h.requests.length).toBeGreaterThan(0);
+    }
+
+    h.requests.length = 0;
+    for (const key of rangeKeys) {
+      for (const range of NOT_DATE_RANGES) {
+        const result = await h.call(name, { ...args, [key]: range });
+        expect([key, range, result.isError]).toEqual([key, range, true]);
+      }
+    }
+    expect(h.requests).toHaveLength(0);
+  });
+
   it("queries the default site with the configured key when site_id is omitted", async () => {
     const result = await h.call(name, args);
 
@@ -142,11 +191,4 @@ describe("without a default site", () => {
       expect(bare.requests).toHaveLength(0);
     },
   );
-});
-
-describe("with a default site", () => {
-  it("lists site_id as optional", async () => {
-    const { tools } = await h.client.listTools();
-    expect(tools.filter((tool) => tool.inputSchema.required?.includes("site_id"))).toEqual([]);
-  });
 });

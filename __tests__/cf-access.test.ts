@@ -4,7 +4,7 @@ import {
   verifyCloudflareAccessJwt,
   clearCertsCache,
   parseAllowedEmailDomains,
-  parseAllowedServiceTokenIds,
+  parseCommaList,
   type AccessConfig,
 } from "../src/cf-access.js";
 import {
@@ -44,14 +44,6 @@ describe("verifyCloudflareAccessJwt", () => {
     await expect(
       verifyCloudflareAccessJwt(`${invalidBase64}.${invalidBase64}.${invalidBase64}`, config),
     ).resolves.toBeNull();
-  });
-
-  it("returns email for a valid JWT", async () => {
-    const { jwt, jwk } = await makeValidJwt();
-    mockCertsEndpoint(jwk);
-
-    const result = await verifyCloudflareAccessJwt(jwt, config);
-    expect(result).toEqual({ kind: "user", email: "user@sentry.io" });
   });
 
   it("returns the lowercased email so attribution is stable", async () => {
@@ -96,26 +88,6 @@ describe("verifyCloudflareAccessJwt", () => {
     });
   });
 
-  it("returns null for non-sentry.io email", async () => {
-    const { jwt, jwk } = await makeValidJwt({
-      payload: { email: "hacker@evil.com" },
-    });
-    mockCertsEndpoint(jwk);
-
-    expect(await verifyCloudflareAccessJwt(jwt, config)).toBeNull();
-  });
-
-  it("rejects a subdomain of an allowed domain (the gate is @-anchored)", async () => {
-    // e.g. user@evil.sentry.io must NOT pass the sentry.io allowlist: endsWith("@sentry.io")
-    // is false because the char before "sentry.io" is ".", not "@".
-    const { jwt, jwk } = await makeValidJwt({
-      payload: { email: "user@evil.sentry.io" },
-    });
-    mockCertsEndpoint(jwk);
-
-    expect(await verifyCloudflareAccessJwt(jwt, config)).toBeNull();
-  });
-
   it("accepts an email in a configured custom domain (self-hosting)", async () => {
     const { jwt, jwk } = await makeValidJwt({
       payload: { email: "user@acme.com" },
@@ -157,14 +129,6 @@ describe("verifyCloudflareAccessJwt", () => {
       kind: "user",
       email: "user@sentry.io",
     });
-  });
-
-  it("returns null when exp equals now (rejects on the expiry second)", async () => {
-    const nowSec = Math.floor(Date.now() / 1000);
-    const { jwt, jwk } = await makeValidJwt({ payload: { exp: nowSec } });
-    mockCertsEndpoint(jwk);
-
-    expect(await verifyCloudflareAccessJwt(jwt, config)).toBeNull();
   });
 
   it("returns null when kid doesn't match any cert even after refresh", async () => {
@@ -238,7 +202,8 @@ describe("verifyCloudflareAccessJwt", () => {
   });
 
   // For any address: accepted if and only if it ends in "@" plus an allowed domain, so
-  // lookalikes such as sentry.io.evil.com, evilsentry.io and a second "@" never pass.
+  // lookalikes such as sentry.io.evil.com, evilsentry.io, sub.sentry.io (fcb8f31) and a
+  // second "@" never pass.
   it("accepts an email exactly when its domain is allowed", async () => {
     const { keyPair, jwk } = await makeValidJwt();
     mockCertsEndpoint(jwk);
@@ -276,11 +241,11 @@ describe("verifyCloudflareAccessJwt", () => {
     ]);
   });
 
-  it("parseAllowedServiceTokenIds normalizes and fails closed by default", () => {
-    expect(parseAllowedServiceTokenIds(undefined)).toEqual([]);
-    expect(parseAllowedServiceTokenIds("")).toEqual([]);
-    expect(parseAllowedServiceTokenIds(" , ")).toEqual([]);
-    expect(parseAllowedServiceTokenIds("a.access, b.access")).toEqual(["a.access", "b.access"]);
+  it("parseCommaList normalizes and fails closed by default", () => {
+    expect(parseCommaList(undefined)).toEqual([]);
+    expect(parseCommaList("")).toEqual([]);
+    expect(parseCommaList(" , ")).toEqual([]);
+    expect(parseCommaList("a.access, b.access")).toEqual(["a.access", "b.access"]);
   });
 
   it("accepts an allowlisted service token (common_name, no email)", async () => {

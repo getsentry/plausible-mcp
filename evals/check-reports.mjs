@@ -47,13 +47,13 @@ async function call(name, args) {
   return result.structuredContent;
 }
 
+const daysAgo = (days) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+const channel = { property: "visit:channel", values: ["AI Assistants"] };
+
 // Use completed dates so a new visit cannot change one side of the comparison.
 async function compareReferralReports(site_id) {
-  const dates = [30, 1].map((days) =>
-    new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10),
-  );
+  const dates = [30, 1].map(daysAgo);
   const base = { site_id, metrics: ["visits"] };
-  const channel = { property: "visit:channel", values: ["AI Assistants"] };
   const breakdown = { ...base, date_range: dates.join(","), property_filters: [channel] };
   const started = performance.now();
   const sources = await call("get_breakdown", {
@@ -142,12 +142,11 @@ try {
   const goals = await call("get_site_metadata", { site_id, kind: "goals" });
   const date_range = "30d";
   const query = { site_id, date_range, metrics: ["visits"] };
-  const filter = { property: "visit:channel", values: ["AI Assistants"] };
   for (const dimension of ["visit:source", "visit:entry_page"]) {
     const result = await call("get_breakdown", {
       ...query,
       dimension,
-      property_filters: [filter],
+      property_filters: [channel],
       limit: 3,
     });
     assert.ok(
@@ -157,7 +156,7 @@ try {
   const advanced = await call("query_stats", {
     ...query,
     dimensions: ["visit:source", "visit:entry_page"],
-    filters: [["is", "visit:channel", ["AI Assistants"]]],
+    filters: [["is", "visit:channel", channel.values]],
     include: { total_rows: true },
     pagination: { limit: 3 },
   });
@@ -170,9 +169,7 @@ try {
     offset: 0,
     has_more: advanced.meta.total_rows > 3,
   });
-  const dates = Array.from({ length: 4 }, (_, i) =>
-    new Date(Date.now() - (4 - i) * 86400000).toISOString().slice(0, 10),
-  );
+  const dates = [4, 3, 2, 1].map(daysAgo);
   const periods = {
     site_id,
     period_a: dates.slice(0, 2).join(","),

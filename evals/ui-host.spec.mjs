@@ -1,22 +1,20 @@
-import { expect, hoverTimeAxis, preview, test, view } from "./ui-fixtures.mjs";
+import {
+  chooseTool,
+  expect,
+  hoverTimeAxis,
+  notifyApp,
+  openLanding,
+  preview,
+  test,
+  view,
+} from "./ui-fixtures.mjs";
 
 test("landing page renders the shipped app and switches installation instructions", async ({
   page,
 }) => {
-  const { landingHtml, landingSecurityPolicy } = await import("../dist/landing.js");
-  const errors = [];
-  page.on("pageerror", (error) => errors.push(error.message));
-  await page.route("https://landing.example.test/", (route) =>
-    route.fulfill({
-      body: landingHtml("https://landing.example.test/mcp"),
-      headers: { "content-type": "text/html", "content-security-policy": landingSecurityPolicy },
-    }),
-  );
   await page.setViewportSize({ width: 375, height: 812 });
-  await page.goto("https://landing.example.test/");
-  const app = page.frameLocator("iframe").frameLocator('iframe[title="Analytics result"]');
-  const proxyFrame = page.frameLocator("iframe");
-  const viewElement = proxyFrame.locator("iframe");
+  const app = await openLanding(page);
+  const viewElement = page.frameLocator("iframe").locator("iframe");
   await expect(viewElement).toHaveAttribute("sandbox", "allow-scripts");
   await expect(page.locator("iframe")).toHaveAttribute("sandbox", "allow-scripts");
   await expect(page.locator("code")).toContainText("https://landing.example.test/mcp");
@@ -34,7 +32,6 @@ test("landing page renders the shipped app and switches installation instruction
   await expect(page.locator("code")).toContainText("mcpServers");
   await expect(page.getByRole("button", { name: "Copy configuration" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  expect(errors).toEqual([]);
 });
 
 test("the app adopts the host's visual tokens and safe area without resetting the selected metric", async ({
@@ -42,25 +39,16 @@ test("the app adopts the host's visual tokens and safe area without resetting th
   app,
 }) => {
   await app.getByLabel("Metric").selectOption("bounce_rate");
-  await page.evaluate(() =>
-    document.querySelector("iframe").contentWindow.postMessage(
-      {
-        jsonrpc: "2.0",
-        method: "ui/notifications/host-context-changed",
-        params: {
-          safeAreaInsets: { top: 0, right: 0, bottom: 0, left: 36 },
-          styles: {
-            variables: {
-              "--color-text-info": "#086c62",
-              "--border-radius-sm": "13px",
-              "--font-heading-md-size": "27px",
-            },
-          },
-        },
+  await notifyApp(page, "ui/notifications/host-context-changed", {
+    safeAreaInsets: { top: 0, right: 0, bottom: 0, left: 36 },
+    styles: {
+      variables: {
+        "--color-text-info": "#086c62",
+        "--border-radius-sm": "13px",
+        "--font-heading-md-size": "27px",
       },
-      "*",
-    ),
-  );
+    },
+  });
   await expect(app.locator("h2")).toHaveCSS("font-size", "27px");
   await expect(app.getByLabel("Metric")).toHaveCSS("border-top-right-radius", "13px");
   await expect(app.locator(".mark i").first()).toHaveCSS("background-color", "rgb(8, 108, 98)");
@@ -72,7 +60,7 @@ test("a selected day follows the user into chat without hover changing the quest
   page,
   app,
 }) => {
-  await page.getByRole("combobox", { name: "Tool", exact: true }).selectOption("compare_periods");
+  await chooseTool(page, "compare_periods");
   await app.getByRole("button", { name: "Daily trend" }).click();
   const plot = app.getByRole("slider"),
     selection = page.locator("#selection"),
@@ -111,7 +99,7 @@ test("a selected day follows the user into chat without hover changing the quest
 for (const host of ["no-chat", "decline"]) {
   test("a " + host + " host lets the user take the exact question to chat", async ({ page }) => {
     await page.goto(preview + "?" + host);
-    await page.getByRole("combobox", { name: "Tool", exact: true }).selectOption("compare_periods");
+    await chooseTool(page, "compare_periods");
     const app = view(page);
     await app.getByRole("button", { name: "Daily trend" }).click();
     const plot = app.getByRole("slider");

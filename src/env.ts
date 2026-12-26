@@ -2,16 +2,7 @@ interface RateLimiter {
   limit(options: { key: string }): Promise<{ success: boolean }>;
 }
 
-/**
- * Worker environment bindings.
- *
- * `/internal` is fronted by a Cloudflare Access application with Managed OAuth enabled.
- * Access runs the OAuth 2.1 flow with the client and forwards each request to this
- * origin with a `Cf-Access-Jwt-Assertion` header. `CF_ACCESS_TEAM_DOMAIN` verifies the
- * assertion's signature (its `/cdn-cgi/access/certs` JWKS) and issuer; `CF_ACCESS_AUD`
- * is the Access application's Application Audience (AUD) tag, checked against the token's
- * `aud`. See README for the dashboard setup and secret mapping.
- */
+/** Worker environment bindings. See README "Configuration" for setup and secret mapping. */
 export interface Env {
   LANDING_HOSTNAME?: string;
   // Plausible
@@ -44,17 +35,17 @@ export interface Env {
    */
   ALLOWED_SERVICE_TOKEN_IDS?: string;
 
-  /** Comma-separated hostname allowlist for MCP Host-header validation. */
-  MCP_ALLOWED_HOSTNAMES: string;
+  /** Comma-separated hostname allowlist for MCP Host-header validation. Unset answers 500. */
+  MCP_ALLOWED_HOSTNAMES?: string;
   /** Browser Origin hostnames allowed to call the Access-authenticated /internal endpoint. */
   MCP_ALLOWED_ORIGIN_HOSTNAMES?: string;
 
   // Cloudflare bindings
   RATE_LIMITER?: RateLimiter;
 
-  // Cloudflare Access (Managed OAuth fronting /internal)
+  // Cloudflare Access (Managed OAuth fronting /internal). /internal answers 500 without both.
   /** e.g. https://<team>.cloudflareaccess.com — used for the assertion JWKS + issuer check. */
-  CF_ACCESS_TEAM_DOMAIN: string;
+  CF_ACCESS_TEAM_DOMAIN?: string;
   /** The Access application's Application Audience (AUD) tag — checked against the token `aud`. */
-  CF_ACCESS_AUD: string;
+  CF_ACCESS_AUD?: string;
 }

@@ -11,112 +11,31 @@ import {
 } from "../src/redaction.js";
 import { z } from "zod";
 
-describe("anonymizeEventWithoutEmail (BYOK privacy guardrail)", () => {
-  it("strips an IP-only user (anonymous / BYOK event)", () => {
-    const event: RedactableEvent = { user: { ip_address: "2a06:98c0::1" } };
-    anonymizeEventWithoutEmail(event);
-    expect(event.user).toEqual({ ip_address: null });
-  });
+/** A user field as Sentry may hold it: absent, empty, or set. */
+const identityField = fc.option(fc.constantFrom("", "user@sentry.io", "svc123.access"), {
+  nil: undefined,
+});
 
-  it("strips tool input from an anonymous /mcp error event", () => {
-    const event: RedactableEvent = {
-      request: {
-        data: {
+describe("anonymizeEventWithoutEmail", () => {
+  // Regression (6e8e268): a service token has a username and no email, and was anonymized.
+  it("keeps the user and tool input exactly when the event has an email or a username", () => {
+    fc.assert(
+      fc.property(identityField, identityField, fc.boolean(), (email, username, hasUser) => {
+        const user = { ip_address: "2a06:98c0::1", email, username };
+        const data = {
           method: "tools/call",
           params: { arguments: { site_id: "private.example" } },
-        },
-      },
-    };
+        };
+        const event: RedactableEvent = { ...(hasUser && { user: { ...user } }), request: { data } };
 
-    anonymizeEventWithoutEmail(event);
+        anonymizeEventWithoutEmail(event);
 
-    expect(event.request?.data).toBeUndefined();
-  });
-
-  it("anonymizes when there is no user at all", () => {
-    const event: RedactableEvent = {};
-    anonymizeEventWithoutEmail(event);
-    expect(event.user).toEqual({ ip_address: null });
-  });
-
-  it("leaves an authenticated (/internal) user untouched", () => {
-    const event: RedactableEvent = {
-      user: { email: "user@sentry.io", ip_address: "2a06:98c0::1" },
-    };
-    anonymizeEventWithoutEmail(event);
-    expect(event.user).toEqual({
-      email: "user@sentry.io",
-      ip_address: "2a06:98c0::1",
-    });
-  });
-
-  it("keeps tool input for an authenticated /internal event", () => {
-    const data = { method: "tools/call", params: { arguments: { site_id: "example.com" } } };
-    const event: RedactableEvent = {
-      user: { email: "user@sentry.io" },
-      request: { data },
-    };
-
-    anonymizeEventWithoutEmail(event);
-
-    expect(event.request?.data).toBe(data);
-  });
-
-  it("redacts bearer and Access credentials on anonymous and authenticated events", () => {
-    const anonymous: RedactableEvent = {
-      request: {
-        headers: {
-          authorization: "Bearer plausible-key",
-          "content-type": "application/json",
-        },
-      },
-    };
-    const authenticated: RedactableEvent = {
-      user: { email: "user@sentry.io" },
-      request: {
-        headers: {
-          "Cf-Access-Jwt-Assertion": "signed-access-jwt",
-          Cookie: "CF_Authorization=access-cookie",
-        },
-      },
-    };
-
-    anonymizeEventWithoutEmail(anonymous);
-    anonymizeEventWithoutEmail(authenticated);
-
-    expect(anonymous.request?.headers).toEqual({
-      authorization: "[Filtered]",
-      "content-type": "application/json",
-    });
-    expect(authenticated.request?.headers).toEqual({
-      "Cf-Access-Jwt-Assertion": "[Filtered]",
-      Cookie: "[Filtered]",
-    });
-  });
-
-  it("treats an empty-string email as anonymous", () => {
-    const event: RedactableEvent = { user: { email: "", ip_address: "1.2.3.4" } };
-    anonymizeEventWithoutEmail(event);
-    expect(event.user).toEqual({ ip_address: null });
-  });
-
-  it("keeps a service-token identity (username, no email) and its tool input", () => {
-    const data = { method: "tools/call", params: { arguments: { site_id: "example.com" } } };
-    const event: RedactableEvent = {
-      user: { username: "svc123.access" },
-      request: { data },
-    };
-
-    anonymizeEventWithoutEmail(event);
-
-    expect(event.user).toEqual({ username: "svc123.access" });
-    expect(event.request?.data).toBe(data);
-  });
-
-  it("treats an empty-string username as anonymous", () => {
-    const event: RedactableEvent = { user: { username: "", ip_address: "1.2.3.4" } };
-    anonymizeEventWithoutEmail(event);
-    expect(event.user).toEqual({ ip_address: null });
+        const identified = hasUser && Boolean(email || username);
+        expect(event).toEqual(
+          identified ? { user, request: { data } } : { user: { ip_address: null }, request: {} },
+        );
+      }),
+    );
   });
 
   it("strips header span attributes even on an authenticated event", () => {
@@ -137,6 +56,44 @@ describe("anonymizeEventWithoutEmail (BYOK privacy guardrail)", () => {
 
     expect(authenticated.contexts?.trace?.data).toEqual({ "mcp.client.name": "claude" });
     expect(authenticated.spans?.[0].data).toEqual({});
+  });
+
+  it("filters every credential header, whatever its case, and keeps the others", () => {
+    const credential = fc
+      .tuple(
+        fc.constantFrom(
+          "authorization",
+          "cookie",
+          "cf-access-jwt-assertion",
+          "cf-access-client-id",
+          "proxy-authorization",
+          "set-cookie",
+        ),
+        fc.boolean(),
+      )
+      .map(([name, upper]) => (upper ? name.toUpperCase() : name));
+    const other = fc.constantFrom("accept", "content-type", "mcp-method", "x-request-id");
+    fc.assert(
+      fc.property(
+        fc.dictionary(credential, fc.string()),
+        fc.dictionary(other, fc.string()),
+        fc.boolean(),
+        (secrets, rest, identified) => {
+          const headers = { ...rest, ...secrets };
+          const event: RedactableEvent = {
+            user: identified ? { email: "user@sentry.io" } : { ip_address: "203.0.113.9" },
+            request: { headers: { ...headers } },
+          };
+
+          anonymizeEventWithoutEmail(event);
+
+          for (const name of Object.keys(secrets))
+            expect(event.request?.headers?.[name]).toBe("[Filtered]");
+          for (const [name, value] of Object.entries(rest))
+            expect(event.request?.headers?.[name]).toBe(value);
+        },
+      ),
+    );
   });
 });
 
@@ -261,15 +218,8 @@ describe("sanitizeClientAttribute", () => {
     expect(sanitizeClientAttribute(value)).toBe("a".repeat(64));
   });
 
-  // Truncation can end a value on an identity shape the full value did not have: 47 letters
-  // then "-0123456789abcdef" then "zzz" ends in a 16-hex session id once cut to 64 characters.
-  it.each([["x".repeat(47) + "-0123456789abcdef" + "zzz"], ["y".repeat(60) + ".comet"]])(
-    "redacts an identity shape that truncation exposes in %j",
-    (value) => {
-      expect(sanitizeClientAttribute(value)).toBe("[redacted]");
-    },
-  );
-
+  // Regression (044e330): truncation can end a value on an identity shape the full value did
+  // not have, such as a 16-hex session id once letters after it are cut off.
   it("returns at most 64 characters, and the same value when applied to its own output", () => {
     const identityParts = fc.oneof(
       fc.string(),
@@ -325,103 +275,28 @@ describe("stripRequestAttributes (client identifiers)", () => {
       "mcp.tool.name": "get_breakdown",
     });
   });
-
-  it("drops a client attribute that is empty after trimming", () => {
-    const data: SentryAttributes = { "mcp.client.name": "  " };
-
-    stripRequestAttributes(data);
-
-    expect(data).not.toHaveProperty("mcp.client.name");
-  });
 });
 
-describe("anonymizeSpanWithoutIdentity (streamed segment spans)", () => {
-  it("removes SDK-derived user attributes from an anonymous /mcp segment", () => {
-    const span = {
-      is_segment: true,
-      attributes: {
-        "sentry.op": "http.server",
-        "user.ip_address": "2a06:98c0::1",
-        "user.geo.country_code": "DE",
-      },
-    };
-    anonymizeSpanWithoutIdentity(span);
-    expect(Object.keys(span.attributes)).toEqual(["sentry.op"]);
-  });
-
-  it("keeps an /internal person identified by email", () => {
-    const span = {
-      is_segment: true,
-      attributes: { "user.email": "user.name@sentry.io", "user.ip_address": "1.2.3.4" },
-    };
-    anonymizeSpanWithoutIdentity(span);
-    expect(span.attributes).toEqual({
-      "user.email": "user.name@sentry.io",
-      "user.ip_address": "1.2.3.4",
-    });
-  });
-
-  it("keeps an /internal service token identified by username only, like the error path", () => {
-    const span = {
-      is_segment: true,
-      attributes: { "user.username": "svc123.access" },
-    };
-    anonymizeSpanWithoutIdentity(span);
-    expect(span.attributes).toEqual({ "user.username": "svc123.access" });
-  });
-
-  it("treats an empty identity string as anonymous", () => {
-    const span = { is_segment: true, attributes: { "user.email": "", "user.username": "" } };
-    anonymizeSpanWithoutIdentity(span);
-    expect(span.attributes).toEqual({});
-  });
-
-  it("still strips caller-controlled request attributes on a non-segment span", () => {
-    const span = {
-      is_segment: false,
-      attributes: { "http.request.header.authorization": "Bearer x", "user.ip_address": "1.2.3.4" },
-    };
-    anonymizeSpanWithoutIdentity(span);
-    expect(span.attributes).toEqual({ "user.ip_address": "1.2.3.4" });
-  });
-});
-
-describe("anonymizeEventWithoutEmail (request headers)", () => {
-  it("filters every credential header, whatever its case, and keeps the others", () => {
-    const credential = fc
-      .tuple(
-        fc.constantFrom(
-          "authorization",
-          "cookie",
-          "cf-access-jwt-assertion",
-          "cf-access-client-id",
-          "proxy-authorization",
-          "set-cookie",
-        ),
-        fc.boolean(),
-      )
-      .map(([name, upper]) => (upper ? name.toUpperCase() : name));
-    const other = fc.constantFrom("accept", "content-type", "mcp-method", "x-request-id");
+describe("anonymizeSpanWithoutIdentity", () => {
+  // Regression (28c4150): a service token's segment span has user.username and no user.email.
+  it("drops user.* from a segment span exactly when it has no email or username", () => {
     fc.assert(
-      fc.property(
-        fc.dictionary(credential, fc.string()),
-        fc.dictionary(other, fc.string()),
-        fc.boolean(),
-        (secrets, rest, identified) => {
-          const headers = { ...rest, ...secrets };
-          const event: RedactableEvent = {
-            user: identified ? { email: "user@sentry.io" } : { ip_address: "203.0.113.9" },
-            request: { headers: { ...headers } },
-          };
+      fc.property(identityField, identityField, fc.boolean(), (email, username, isSegment) => {
+        const user = {
+          "user.ip_address": "2a06:98c0::1",
+          ...(email !== undefined && { "user.email": email }),
+          ...(username !== undefined && { "user.username": username }),
+        };
+        const span = {
+          is_segment: isSegment,
+          attributes: { "sentry.op": "http.server", "http.request.header.cookie": "id=1", ...user },
+        };
 
-          anonymizeEventWithoutEmail(event);
+        anonymizeSpanWithoutIdentity(span);
 
-          for (const name of Object.keys(secrets))
-            expect(event.request?.headers?.[name]).toBe("[Filtered]");
-          for (const [name, value] of Object.entries(rest))
-            expect(event.request?.headers?.[name]).toBe(value);
-        },
-      ),
+        const anonymous = isSegment && !email && !username;
+        expect(span.attributes).toEqual({ "sentry.op": "http.server", ...(!anonymous && user) });
+      }),
     );
   });
 });

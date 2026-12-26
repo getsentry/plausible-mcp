@@ -109,11 +109,6 @@ function grade(evalCase: EvalCase, response: ToolCallResponse): EvalResult {
   return { pass: errors.length === 0, errors };
 }
 
-async function runEval(context: EvalContext, evalCase: EvalCase): Promise<EvalResult> {
-  return grade(evalCase, await askModel(context, evalCase));
-}
-
-// Main
 async function main() {
   console.log("Loading tool schemas from MCP server...\n");
   const context = await getEvalContext();
@@ -133,7 +128,9 @@ async function main() {
   for (const evalCase of selected) {
     const results = await Promise.all(
       Array.from({ length: runs }, () =>
-        runEval(context, evalCase).catch((err: Error) => ({ pass: false, errors: [err.message] })),
+        askModel(context, evalCase)
+          .then((response) => grade(evalCase, response))
+          .catch((err: Error): EvalResult => ({ pass: false, errors: [err.message] })),
       ),
     );
     const casePassed = results.filter((r) => r.pass).length;

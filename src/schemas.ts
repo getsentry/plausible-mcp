@@ -50,17 +50,26 @@ export const VALID_DIMENSIONS = [
 
 export const DEFAULT_METRICS = ["visitors", "pageviews", "bounce_rate", "visit_duration"];
 
-export const siteIdSchema = z.string().optional();
-const requiredSiteIdSchema = z.string();
-
 /**
- * site_id is only truly optional when the server has a default site to fall back
- * on. Without one, marking it required in the tool schema turns a guaranteed
- * runtime failure ("site_id is required") into an upfront validation error the
- * client can self-correct from the schema alone.
+ * site_id is optional only when the server has a default site. Without one, requiring it in
+ * the tool schema turns a certain runtime failure into a validation error the client can
+ * correct from the schema alone.
  */
 export function siteIdSchemaFor(defaultSiteId: string | undefined) {
-  return defaultSiteId ? siteIdSchema : requiredSiteIdSchema;
+  return defaultSiteId ? z.string().optional() : z.string();
+}
+
+export function resolveSiteId(
+  explicit: string | undefined,
+  defaultSiteId: string | undefined,
+): string {
+  const siteId = explicit ?? defaultSiteId;
+  if (!siteId) {
+    throw new UserFacingError(
+      "site_id is required. Pass it explicitly or set PLAUSIBLE_DEFAULT_SITE_ID.",
+    );
+  }
+  return siteId;
 }
 
 const ISO_DATETIME = String.raw`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})`;
@@ -105,30 +114,16 @@ export function buildResultNotes(metrics: string[], dimensions: string[]): strin
   return [];
 }
 
-/**
- * Build a Plausible filter for a page path.
- * Trailing * → contains match, otherwise exact match.
- */
+/** A trailing * matches by "contains"; any other path matches exactly. */
 function buildPageFilter(page: string): unknown[] {
-  if (page.endsWith("*")) {
-    const prefix = page.slice(0, -1);
-    return ["contains", "event:page", [prefix]];
-  }
-  return ["is", "event:page", [page]];
+  return page.endsWith("*")
+    ? ["contains", "event:page", [page.slice(0, -1)]]
+    : ["is", "event:page", [page]];
 }
 
 /**
- * Build a Plausible filter for a goal name.
- */
-function buildGoalFilter(goal: string): unknown[] {
-  return ["is", "event:goal", [goal]];
-}
-
-/**
- * Custom event properties are addressed in the Stats API v2 as `event:props:<name>`, both
- * as breakdown dimensions and as filter operands. The set of property names is defined by
- * whatever the site's own tracker sends, so it can't be enumerated here — the tools accept
- * any `event:props:<name>` generically.
+ * Stats API v2 addresses a custom event property as `event:props:<name>`, as a dimension and
+ * as a filter operand. Each site's tracker defines the names, so any name is accepted.
  */
 export const CUSTOM_PROPERTY_PREFIX = "event:props:";
 const MAX_CUSTOM_PROPERTY_NAME_LENGTH = 300;
@@ -156,20 +151,19 @@ const MAX_FILTER_VALUE_LENGTH = 1024;
 
 export const PROPERTY_FILTER_OPERATORS = ["is", "is_not", "contains", "contains_not"] as const;
 
-export type PropertyFilter = {
+type PropertyFilter = {
   property: string;
   operator?: (typeof PROPERTY_FILTER_OPERATORS)[number];
   values: string[];
 };
 
-/**
- * A filter target is either a built-in dimension (used verbatim) or a custom event
- * property, given bare ("plan") or fully qualified ("event:props:plan"). Any other
- * value containing ":" is rejected up front — silently prefixing it would turn a
- * typo like "visit:chanel" into a nonsense event:props:visit:chanel filter.
- */
 const VALID_DIMENSION_NAMES = new Set<string>(VALID_DIMENSIONS);
 
+/**
+ * A filter target is a built-in dimension or a custom event property, given bare ("plan") or
+ * qualified ("event:props:plan"). Any other value containing ":" is rejected: prefixing it
+ * would turn a typo like "visit:chanel" into an event:props:visit:chanel filter.
+ */
 function isFilterableDimension(property: string): boolean {
   return isCustomPropertyDimension(property) || VALID_DIMENSION_NAMES.has(property);
 }
@@ -198,16 +192,12 @@ export const propertyFilterSchema = z
     message: 'event:goal filters only support the "is" and "contains" operators',
   });
 
-export const propertyFiltersSchema = z
-  .array(propertyFilterSchema)
-
-  .optional();
+export const propertyFiltersSchema = z.array(propertyFilterSchema).optional();
 
 /**
- * The `page`/`goal` shortcut params compile to event:page / event:goal filters. A
- * property_filters entry targeting the same dimension would AND with the shortcut —
- * almost always a contradiction that silently returns zero rows — so the overlap is
- * rejected up front, steering the caller to a single spelling of the constraint.
+ * The `page` and `goal` shortcuts compile to event:page and event:goal filters. A
+ * property_filters entry on the same dimension would AND with the shortcut and almost always
+ * return zero rows, so the overlap is rejected.
  */
 export function assertNoShortcutOverlap(
   propertyFilters: PropertyFilter[] | undefined,
@@ -227,31 +217,24 @@ export function assertNoShortcutOverlap(
   }
 }
 
-/** The filter arguments every query tool accepts. */
-interface QueryFilterArgs {
-  page?: string;
-  goal?: string;
-  property_filters?: PropertyFilter[];
-}
-
 /**
  * The Plausible filters for a query tool's page, goal and property_filters arguments.
  * Rejects a page or goal shortcut that a property filter also targets.
  */
-export function buildQueryFilters(args: QueryFilterArgs): unknown[][] {
-  assertNoShortcutOverlap(args.property_filters, { page: args.page, goal: args.goal });
+export function buildQueryFilters(args: {
+  page?: string;
+  goal?: string;
+  property_filters?: PropertyFilter[];
+}): unknown[][] {
+  assertNoShortcutOverlap(args.property_filters, args);
   const filters: unknown[][] = [];
   if (args.page) filters.push(buildPageFilter(args.page));
-  if (args.goal) filters.push(buildGoalFilter(args.goal));
+  if (args.goal) filters.push(["is", "event:goal", [args.goal]]);
   filters.push(...buildPropertyFilters(args.property_filters ?? []));
   return filters;
 }
 
-/**
- * Build Plausible Stats API v2 filters from filter entries. Built-in dimensions and
- * fully-qualified `event:props:<name>` targets pass through verbatim; bare custom
- * property names get the `event:props:` prefix.
- */
+/** Bare custom property names get the `event:props:` prefix; other targets pass through. */
 export function buildPropertyFilters(filters: PropertyFilter[]): unknown[][] {
   return filters.map((f) => [
     f.operator ?? "is",
@@ -260,14 +243,7 @@ export function buildPropertyFilters(filters: PropertyFilter[]): unknown[][] {
   ]);
 }
 
-/**
- * Shared `outputSchema` for the query-style tools. Declaring it makes the
- * tools return machine-readable `structuredContent` (validated by the MCP SDK) alongside the
- * human-readable text block. `metrics`/`dimensions` label the parallel arrays in each row so
- * consumers know what each number means without re-deriving it from the request.
- *
- * Revenue cells carry their currency and display values alongside the numeric amount.
- */
+/** `outputSchema` of the query tools. `metrics` and `dimensions` label each row's arrays. */
 export const queryResultOutputSchema = z.object({
   metrics: z
     .array(z.string())

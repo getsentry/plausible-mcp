@@ -53,7 +53,7 @@ export interface AccessConfig {
    * Access service-token client IDs (e.g. "abc123.access") allowed in addition to
    * email identities. Service-token JWTs carry `common_name` instead of `email`, so
    * the email-domain gate cannot apply; each token must be listed here explicitly.
-   * Unset/empty rejects all service tokens (fail closed).
+   * There is no safe default: unset/empty rejects all service tokens.
    */
   allowedServiceTokenIds?: string[];
 }
@@ -62,14 +62,20 @@ export interface AccessConfig {
  * The verified caller behind a Cloudflare Access assertion: a human who signed in
  * through an identity provider, or a machine using an Access service token.
  */
-export type AccessIdentity =
-  | { kind: "user"; email: string }
-  | { kind: "service"; clientId: string };
+type AccessIdentity = { kind: "user"; email: string } | { kind: "service"; clientId: string };
+
+/** A comma-separated env value as a list of trimmed, non-empty entries. Unset is empty. */
+export function parseCommaList(raw?: string): string[] {
+  return (raw ?? "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+}
 
 /**
- * Parses the ALLOWED_EMAIL_DOMAIN env value (comma-separated, "@" optional) into a
- * normalized list. Defaults to ["sentry.io"] when unset/empty so the canonical hosted
- * deploy stays Sentry-only and self-hosters fail closed until they configure their own.
+ * Parses the ALLOWED_EMAIL_DOMAIN env value (comma-separated, "@" optional). Defaults to
+ * ["sentry.io"] when unset/empty so the canonical hosted deploy stays Sentry-only and
+ * self-hosters fail closed until they configure their own.
  */
 export function parseAllowedEmailDomains(raw?: string): string[] {
   const domains = (raw ?? "")
@@ -79,44 +85,24 @@ export function parseAllowedEmailDomains(raw?: string): string[] {
   return domains.length > 0 ? domains : ["sentry.io"];
 }
 
-/**
- * Parses the ALLOWED_SERVICE_TOKEN_IDS env value (comma-separated Access service-token
- * client IDs) into a normalized list. Unlike email domains there is no safe default:
- * unset/empty means no service token is accepted.
- */
-export function parseAllowedServiceTokenIds(raw?: string): string[] {
-  return (raw ?? "")
-    .split(",")
-    .map((id) => id.trim())
-    .filter((id) => id.length > 0);
-}
-
 let cachedCerts: { keys: AccessCert[]; fetchedAt: number } | null = null;
 const CERTS_CACHE_TTL_MS = 5 * 60 * 1000;
-
-async function fetchCerts(
-  teamDomain: string,
-): Promise<{ keys: AccessCert[]; fetchedAt: number } | null> {
-  const res = await fetch(`${teamDomain}/cdn-cgi/access/certs`);
-  if (!res.ok) return null;
-
-  const body = accessCertsSchema.safeParse(await res.json());
-  if (!body.success) return null;
-  cachedCerts = { keys: body.data.keys, fetchedAt: Date.now() };
-  return cachedCerts;
-}
 
 async function getAccessCerts(
   teamDomain: string,
   forceRefresh = false,
-): Promise<{ keys: AccessCert[] } | null> {
+): Promise<AccessCert[] | null> {
   if (!forceRefresh && cachedCerts && Date.now() - cachedCerts.fetchedAt < CERTS_CACHE_TTL_MS) {
-    return cachedCerts;
+    return cachedCerts.keys;
   }
-  // Fail closed once the cache is past its TTL: if the JWKS fetch fails we return null
-  // (caller → 403) rather than fall back to stale keys, which could include a revoked
-  // signing key. Cached keys are only ever trusted within the TTL checked above.
-  return await fetchCerts(teamDomain);
+  // Fail closed past the TTL: a failed JWKS fetch returns null (caller answers 403) rather
+  // than falling back to stale keys, which could include a revoked signing key.
+  const res = await fetch(`${teamDomain}/cdn-cgi/access/certs`);
+  if (!res.ok) return null;
+  const body = accessCertsSchema.safeParse(await res.json());
+  if (!body.success) return null;
+  cachedCerts = { keys: body.data.keys, fetchedAt: Date.now() };
+  return cachedCerts.keys;
 }
 
 export function clearCertsCache(): void {
@@ -131,8 +117,7 @@ export async function verifyCloudflareAccessJwt(
     return await verifyInner(jwt, config);
   } catch {
     // Fail closed: a malformed segment (bad base64/JSON), a JWKS fetch error, or any
-    // other unexpected throw must surface as "not authorized" (caller returns 403),
-    // never as an uncaught 500. The Cf-Access-Jwt-Assertion header flows through here.
+    // other throw must surface as "not authorized" (caller answers 403), never as a 500.
     return null;
   }
 }
@@ -140,10 +125,10 @@ export async function verifyCloudflareAccessJwt(
 /** The signing key for `kid`, refreshing the JWKS once when a rotation is not cached yet. */
 async function findSigningKey(teamDomain: string, kid: string): Promise<AccessCert | null> {
   const cached = await getAccessCerts(teamDomain);
-  const jwk = cached?.keys.find((key) => key.kid === kid);
+  const jwk = cached?.find((key) => key.kid === kid);
   if (jwk || !cached) return jwk ?? null;
   const refreshed = await getAccessCerts(teamDomain, true);
-  return refreshed?.keys.find((key) => key.kid === kid) ?? null;
+  return refreshed?.find((key) => key.kid === kid) ?? null;
 }
 
 async function hasValidSignature(parts: string[], jwk: AccessCert): Promise<boolean> {

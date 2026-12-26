@@ -61,50 +61,27 @@ describe("compare_periods", () => {
     expect(JSON.parse(result.content[0].text)).toEqual(dataOf(result));
   });
 
-  it("gives a null delta for every metric when Plausible has no rows", async () => {
-    replyWith(null, null);
+  // Regression (ac28900): the deltas walked only the baseline's metrics, so an empty baseline
+  // left the result with no deltas even though period_b had values.
+  it.each([
+    ["neither period", null, null],
+    ["only period_b", null, [150, 180, 40, 130]],
+    ["only period_a", [100, 200, 45, 120], null],
+  ])("gives a null delta for every metric when %s has rows", async (_case, a, b) => {
+    replyWith(a, b);
 
-    const result = await h.call("compare_periods", {
-      period_a: PERIOD_A,
-      period_b: PERIOD_B,
-      metrics: ["visitors", "pageviews"],
+    const { period_a, period_b, deltas } = dataOf(
+      await h.call("compare_periods", { period_a: PERIOD_A, period_b: PERIOD_B }),
+    );
+
+    expect([period_a.metrics.visitors, period_b.metrics.visitors]).toEqual([a?.[0], b?.[0]]);
+    const none = { absolute: null, percent: null };
+    expect(deltas).toEqual({
+      visitors: none,
+      pageviews: none,
+      bounce_rate: none,
+      visit_duration: none,
     });
-
-    expect(dataOf(result)).toMatchObject({
-      period_a: { metrics: {} },
-      period_b: { metrics: {} },
-      deltas: {
-        visitors: { absolute: null, percent: null },
-        pageviews: { absolute: null, percent: null },
-      },
-    });
-  });
-
-  // Bugbot on #96: the deltas walked only the baseline's metrics, so an empty baseline left
-  // the result with no deltas even though period_b had values.
-  it("gives a null delta for every metric when only the baseline has no rows", async () => {
-    replyWith(null, [150, 180, 40, 130]);
-
-    const result = await h.call("compare_periods", { period_a: PERIOD_A, period_b: PERIOD_B });
-
-    expect(dataOf(result).period_b.metrics.visitors).toBe(150);
-    expect(Object.keys(dataOf(result).deltas)).toEqual([
-      "visitors",
-      "pageviews",
-      "bounce_rate",
-      "visit_duration",
-    ]);
-    expect(dataOf(result).deltas.visitors).toEqual({ absolute: null, percent: null });
-  });
-
-  it("gives null deltas when only one period has rows", async () => {
-    replyWith([100, 200, 45, 120], null);
-
-    const result = await h.call("compare_periods", { period_a: PERIOD_A, period_b: PERIOD_B });
-
-    expect(result.isError).toBeFalsy();
-    expect(dataOf(result).period_b.metrics).toEqual({});
-    expect(dataOf(result).deltas.visitors).toEqual({ absolute: null, percent: null });
   });
 
   // Plausible reports metrics to at most two decimals.

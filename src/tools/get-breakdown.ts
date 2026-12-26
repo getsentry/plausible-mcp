@@ -3,8 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { appToolMeta } from "../ui/resource.js";
 import { metricAmount, PLAUSIBLE_MAX_ROWS } from "../plausible.js";
 import type { PlausibleClient, PlausibleResult } from "../plausible.js";
-import { toolErrorResult, UserFacingError } from "../errors.js";
-import { recordMcpClientInfo } from "../mcp-telemetry.js";
+import { toolHandler, UserFacingError } from "../errors.js";
 import {
   siteIdSchemaFor,
   dateRangeSchema,
@@ -17,8 +16,8 @@ import {
   buildQueryFilters,
   queryResultOutputSchema,
   buildQueryStructuredContent,
+  resolveSiteId,
 } from "../schemas.js";
-import { resolveSiteId } from "./get-timeseries.js";
 
 // Plausible rejects session metrics (bounce_rate) with goal/property dimensions and with
 // event:hostname unless event:page is also a dimension, which a single-dimension breakdown
@@ -143,31 +142,21 @@ export function register(
       outputSchema: queryResultOutputSchema,
       inputSchema: breakdownInputSchema(defaultSiteId),
     },
-    async (args, ctx) => {
-      recordMcpClientInfo(ctx);
-      try {
-        const siteId = resolveSiteId(args.site_id, defaultSiteId);
-        const metrics = breakdownMetrics(args);
-        const { page, pagination } = await queryBreakdownPage(client, siteId, args, metrics);
-        const structuredContent = buildQueryStructuredContent(
-          page,
-          metrics,
-          [args.dimension],
-          pagination,
-        );
-        const { notes } = structuredContent;
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: JSON.stringify({ ...page, pagination, notes }, null, 2),
-            },
-          ],
-          structuredContent,
-        };
-      } catch (error) {
-        return toolErrorResult(error, "get_breakdown", offerFeedback);
-      }
-    },
+    toolHandler("get_breakdown", offerFeedback, async (args) => {
+      const siteId = resolveSiteId(args.site_id, defaultSiteId);
+      const metrics = breakdownMetrics(args);
+      const { page, pagination } = await queryBreakdownPage(client, siteId, args, metrics);
+      const structuredContent = buildQueryStructuredContent(
+        page,
+        metrics,
+        [args.dimension],
+        pagination,
+      );
+      const { notes } = structuredContent;
+      return {
+        content: [{ type: "text", text: JSON.stringify({ ...page, pagination, notes }, null, 2) }],
+        structuredContent,
+      };
+    }),
   );
 }

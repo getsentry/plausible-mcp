@@ -18,14 +18,14 @@ import type { JsonObject, JsonValue } from "../src/json.js";
 import type { PlausibleQueryBody, PlausibleResult } from "../src/plausible.js";
 export { CONVERSION_RATES_MEANING } from "../src/schemas.js";
 
-export interface PlausibleRequest {
+interface PlausibleRequest {
   url: string;
   authorization: string | null;
   body: PlausibleQueryBody;
 }
 
 /** Answer one Plausible request: rows for a 200, or a `Response` for anything else. */
-export type PlausibleReply = (body: PlausibleQueryBody) => PlausibleResult[] | Response;
+type PlausibleReply = (body: PlausibleQueryBody) => PlausibleResult[] | Response;
 
 /** A 200 from Plausible. `query` is Plausible's echo of the resolved query, such as its date_range. */
 export function plausibleOk(results: PlausibleResult[], query: JsonObject = {}): Response {
@@ -48,7 +48,7 @@ const OUTPUT_SCHEMAS = {
   get_site_metadata: metadataSchema,
   send_feedback: z.object({ feedback_id: z.string() }),
 };
-export type ToolName = keyof typeof OUTPUT_SCHEMAS;
+type ToolName = keyof typeof OUTPUT_SCHEMAS;
 type StructuredContent<N extends ToolName> = z.infer<(typeof OUTPUT_SCHEMAS)[N]>;
 
 const toolResultSchema = z.object({
@@ -57,7 +57,7 @@ const toolResultSchema = z.object({
   structuredContent: z.json().optional(),
 });
 
-export interface ToolResult<N extends ToolName = ToolName> {
+interface ToolResult<N extends ToolName = ToolName> {
   isError?: boolean;
   content: Array<{ type: string; text: string }>;
   structuredContent?: StructuredContent<N>;

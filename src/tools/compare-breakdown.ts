@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { PLAUSIBLE_MAX_ROWS, type PlausibleClient, type PlausibleResponse } from "../plausible.js";
-import { UserFacingError, toolErrorResult } from "../errors.js";
+import { UserFacingError, toolHandler } from "../errors.js";
 import {
   siteIdSchemaFor,
   dateRangeSchema,
@@ -9,10 +9,9 @@ import {
   goalSchema,
   propertyFiltersSchema,
   buildQueryFilters,
+  resolveSiteId,
 } from "../schemas.js";
-import { resolveSiteId } from "./get-timeseries.js";
 import { readPeriods } from "./compare-periods.js";
-import { recordMcpClientInfo } from "../mcp-telemetry.js";
 
 const dimensionSchema = z.enum(["event:page", "visit:source", "visit:channel"]);
 const countSchema = z.number();
@@ -92,32 +91,27 @@ export function registerGroupedComparison(
       }),
       outputSchema: groupedComparisonSchema,
     },
-    async (args, ctx) => {
-      recordMcpClientInfo(ctx);
-      try {
-        const metric = args.dimension === "event:page" ? "pageviews" : "visits";
-        const base = {
-          site_id: resolveSiteId(args.site_id, defaultSiteId),
-          metrics: [metric],
-          dimensions: [args.dimension],
-          filters: buildQueryFilters(args),
-          pagination: { limit: PLAUSIBLE_MAX_ROWS },
-        };
-        const { periodA, responseA, responseB } = await readPeriods(client, base, args);
-        const result = {
-          dimension: args.dimension,
-          metric,
-          period_a: periodA,
-          period_b: args.period_b,
-          ...compareGroups(responseA, responseB, args.direction, args.limit),
-        };
-        return {
-          structuredContent: result,
-          content: [{ type: "text", text: JSON.stringify(result) }],
-        };
-      } catch (error) {
-        return toolErrorResult(error, "compare_breakdown", offerFeedback);
-      }
-    },
+    toolHandler("compare_breakdown", offerFeedback, async (args) => {
+      const metric = args.dimension === "event:page" ? "pageviews" : "visits";
+      const base = {
+        site_id: resolveSiteId(args.site_id, defaultSiteId),
+        metrics: [metric],
+        dimensions: [args.dimension],
+        filters: buildQueryFilters(args),
+        pagination: { limit: PLAUSIBLE_MAX_ROWS },
+      };
+      const { periodA, responseA, responseB } = await readPeriods(client, base, args);
+      const result = {
+        dimension: args.dimension,
+        metric,
+        period_a: periodA,
+        period_b: args.period_b,
+        ...compareGroups(responseA, responseB, args.direction, args.limit),
+      };
+      return {
+        structuredContent: result,
+        content: [{ type: "text", text: JSON.stringify(result) }],
+      };
+    }),
   );
 }

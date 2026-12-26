@@ -46,34 +46,54 @@ function dayRange(
   return { first, last, days: (Date.parse(last) - Date.parse(first)) / MS_PER_DAY + 1 };
 }
 
-function pageErrors(args: EvalArgs, path: string): string[] {
-  return (args.page ?? "").includes(path)
-    ? []
-    : [`Expected page to include "${path}", got "${args.page}"`];
-}
+/** No errors when the expectation holds, otherwise the one message. */
+const errorUnless = (holds: boolean | undefined, message: string): string[] =>
+  holds ? [] : [message];
+
+const pageErrors = (args: EvalArgs, path: string) =>
+  errorUnless(args.page?.includes(path), `Expected page to include "${path}", got "${args.page}"`);
+
+const dimensionErrors = (args: EvalArgs, dimension: string) =>
+  errorUnless(
+    args.dimension === dimension,
+    `Expected dimension "${dimension}", got "${args.dimension}"`,
+  );
+
+/** Omitted metrics pass: the tool's defaults then apply. */
+const metricErrors = ({ metrics }: EvalArgs, metric: string) =>
+  errorUnless(
+    !metrics || metrics.includes(metric),
+    `Expected metrics to include "${metric}", got ${JSON.stringify(metrics)}`,
+  );
+
+const filterErrors = (args: EvalArgs, property: string, value: string) =>
+  errorUnless(
+    args.property_filters?.some((f) => f.property === property && f.values?.includes(value)),
+    `Expected a property_filters entry for ${property}=${value}, got ${JSON.stringify(args.property_filters)}`,
+  );
 
 /** The week after starts on the deploy day (2024-03-15) or the day after it. */
 function weekAfterDeployErrors(args: EvalArgs): string[] {
   const after = dayRange(args.period_b);
-  if (after?.days === 7 && ["2024-03-15", "2024-03-16"].includes(after.first)) return [];
-  return [
+  return errorUnless(
+    after?.days === 7 && ["2024-03-15", "2024-03-16"].includes(after.first),
     `Expected period_b to be the 7 days from 2024-03-15 or 2024-03-16, got "${args.period_b}"`,
-  ];
+  );
 }
 
 /** The week before ends the day before the deploy, whether given or left to compare_periods. */
 function weekBeforeDeployErrors(args: EvalArgs): string[] {
   if (args.period_a === undefined) {
-    return dayRange(args.period_b)?.first === "2024-03-15"
-      ? []
-      : [
-          "Without period_a, period_b must start on 2024-03-15 so the computed week before ends on 2024-03-14",
-        ];
+    return errorUnless(
+      dayRange(args.period_b)?.first === "2024-03-15",
+      "Without period_a, period_b must start on 2024-03-15 so the computed week before ends on 2024-03-14",
+    );
   }
   const before = dayRange(args.period_a);
-  return before?.days === 7 && before.last === "2024-03-14"
-    ? []
-    : [`Expected period_a to be the 7 days ending 2024-03-14, got "${args.period_a}"`];
+  return errorUnless(
+    before?.days === 7 && before.last === "2024-03-14",
+    `Expected period_a to be the 7 days ending 2024-03-14, got "${args.period_a}"`,
+  );
 }
 
 export const cases: EvalCase[] = [
@@ -82,13 +102,14 @@ export const cases: EvalCase[] = [
     prompt: "Which AI assistants sent visits to example.com in the last 30 days?",
     expectedTool: "get_breakdown",
     assertions: (args) =>
-      args.dimension === "visit:source" &&
-      args.metrics?.includes("visits") &&
-      args.property_filters?.some(
-        (f) => f.property === "visit:channel" && f.values?.includes("AI Assistants"),
-      )
-        ? []
-        : ["Expected visits by source in the AI Assistants channel"],
+      errorUnless(
+        args.dimension === "visit:source" &&
+          args.metrics?.includes("visits") &&
+          args.property_filters?.some(
+            (f) => f.property === "visit:channel" && f.values?.includes("AI Assistants"),
+          ),
+        "Expected visits by source in the AI Assistants channel",
+      ),
   },
   {
     // Feedback PLAUSIBLE-MCP-W. Execute the result schema regression in the MCP tests too.
@@ -97,11 +118,12 @@ export const cases: EvalCase[] = [
       "How much purchase revenue came from each utm_source for the Purchase goal on example.com in the last month?",
     expectedTool: "get_breakdown",
     assertions: (args) =>
-      args.goal === "Purchase" &&
-      args.dimension === "visit:utm_source" &&
-      args.metrics?.includes("total_revenue")
-        ? []
-        : ["Expected goal-filtered revenue by campaign source"],
+      errorUnless(
+        args.goal === "Purchase" &&
+          args.dimension === "visit:utm_source" &&
+          args.metrics?.includes("total_revenue"),
+        "Expected goal-filtered revenue by campaign source",
+      ),
   },
   {
     name: "November - discover sites",
@@ -113,7 +135,7 @@ export const cases: EvalCase[] = [
     name: "November - configured goals",
     prompt: "What goals are configured for example.com, even ones with no conversions?",
     expectedTool: "get_site_metadata",
-    assertions: (args) => (args.kind === "goals" ? [] : ["Expected configured goals"]),
+    assertions: (args) => errorUnless(args.kind === "goals", "Expected configured goals"),
   },
   {
     name: "November - pages losing traffic",
@@ -121,9 +143,10 @@ export const cases: EvalCase[] = [
       "Which pages on example.com lost the most pageviews last week compared with the week before?",
     expectedTool: "compare_breakdown",
     assertions: (args) =>
-      args.dimension === "event:page" && args.direction === "losses"
-        ? []
-        : ["Expected pageview losses"],
+      errorUnless(
+        args.dimension === "event:page" && args.direction === "losses",
+        "Expected pageview losses",
+      ),
   },
   {
     name: "November - two-dimensional report",
@@ -131,9 +154,10 @@ export const cases: EvalCase[] = [
       "Give me one table of visits to example.com for the last 30 days, grouped by both source and landing page together.",
     expectedTool: "query_stats",
     assertions: (args) =>
-      args.dimensions?.includes("visit:source") && args.dimensions.includes("visit:entry_page")
-        ? []
-        : ["Expected both source and landing page dimensions"],
+      errorUnless(
+        args.dimensions?.includes("visit:source") && args.dimensions.includes("visit:entry_page"),
+        "Expected both source and landing page dimensions",
+      ),
   },
 
   {
@@ -150,127 +174,78 @@ export const cases: EvalCase[] = [
     name: "daily visitors timeseries",
     prompt: "Show me daily visitors for example.com for the last 30 days.",
     expectedTool: "get_timeseries",
-    assertions: (args) => {
-      const errors: string[] = [];
-      if (args.date_range !== "30d" && !(args.date_range ?? "").includes(",")) {
-        errors.push(`Expected date_range "30d" or date pair, got "${args.date_range}"`);
-      }
-      return errors;
-    },
+    assertions: (args) =>
+      errorUnless(
+        args.date_range === "30d" || args.date_range?.includes(","),
+        `Expected date_range "30d" or date pair, got "${args.date_range}"`,
+      ),
   },
   {
     name: "top pages breakdown",
     prompt: "What are our top pages by traffic this month for example.com?",
     expectedTool: "get_breakdown",
-    assertions: (args) => {
-      const errors: string[] = [];
-      if (args.dimension !== "event:page") {
-        errors.push(`Expected dimension "event:page", got "${args.dimension}"`);
-      }
-      return errors;
-    },
+    assertions: (args) => dimensionErrors(args, "event:page"),
   },
   {
     name: "conversion rate query",
     prompt: "What's the signup conversion rate on /pricing for example.com this month?",
     expectedTool: "get_conversions",
-    assertions: (args) => {
-      const errors: string[] = [];
-      const goal = (args.goal ?? "").toLowerCase();
-      if (!goal.includes("signup")) {
-        errors.push(`Expected goal to contain "signup", got "${args.goal}"`);
-      }
-      errors.push(...pageErrors(args, "/pricing"));
-      return errors;
-    },
+    assertions: (args) => [
+      ...errorUnless(
+        args.goal?.toLowerCase().includes("signup"),
+        `Expected goal to contain "signup", got "${args.goal}"`,
+      ),
+      ...pageErrors(args, "/pricing"),
+    ],
   },
   {
     name: "bounce rate week-over-week comparison",
     prompt: "How does this week's bounce rate compare to last week for /blog on example.com?",
     expectedTool: "compare_periods",
-    assertions: (args) => {
-      const errors: string[] = [];
-      errors.push(...pageErrors(args, "/blog"));
-      const { metrics } = args;
-      if (metrics && !metrics.includes("bounce_rate")) {
-        errors.push(`Expected metrics to include "bounce_rate", got ${JSON.stringify(metrics)}`);
-      }
+    assertions: (args) => [
+      ...pageErrors(args, "/blog"),
+      ...metricErrors(args, "bounce_rate"),
       // The prompt gives no date, so the only right call is the last 7 days against the
       // 7 days before them, which compare_periods computes when period_a is left out.
-      if (args.period_b !== "7d" || args.period_a !== undefined) {
-        errors.push(
-          `Expected period_b "7d" and no period_a, got period_a ${JSON.stringify(args.period_a)} and period_b ${JSON.stringify(args.period_b)}`,
-        );
-      }
-      return errors;
-    },
+      ...errorUnless(
+        args.period_b === "7d" && args.period_a === undefined,
+        `Expected period_b "7d" and no period_a, got period_a ${JSON.stringify(args.period_a)} and period_b ${JSON.stringify(args.period_b)}`,
+      ),
+    ],
   },
   {
     name: "traffic by country (human-readable names)",
     prompt: "Which countries send the most visitors to example.com this month? Show country names.",
     expectedTool: "get_breakdown",
-    assertions: (args) => {
-      const errors: string[] = [];
-      const dimension = args.dimension ?? "";
-      if (dimension !== "visit:country_name" && dimension !== "visit:country") {
-        errors.push(
-          `Expected dimension "visit:country_name" (or "visit:country"), got "${dimension}"`,
-        );
-      }
-      return errors;
-    },
+    assertions: (args) =>
+      errorUnless(
+        args.dimension === "visit:country_name" || args.dimension === "visit:country",
+        `Expected dimension "visit:country_name" (or "visit:country"), got "${args.dimension ?? ""}"`,
+      ),
   },
   {
     name: "breakdown by a custom property",
     prompt:
       "Break down visitors by the custom property `destination_host` for example.com this month.",
     expectedTool: "get_breakdown",
-    assertions: (args) => {
-      const errors: string[] = [];
-      if (args.dimension !== "event:props:destination_host") {
-        errors.push(`Expected dimension "event:props:destination_host", got "${args.dimension}"`);
-      }
-      return errors;
-    },
+    assertions: (args) => dimensionErrors(args, "event:props:destination_host"),
   },
   {
     name: "filter timeseries by a custom property value",
     prompt:
       "Show daily visitors to example.com over the last 30 days, but only for events where the custom property `plan` is `pro`.",
     expectedTool: "get_timeseries",
-    assertions: (args) => {
-      const errors: string[] = [];
-      const filters = args.property_filters;
-      const match = filters?.find((f) => f.property === "plan" && (f.values ?? []).includes("pro"));
-      if (!match) {
-        errors.push(
-          `Expected a property_filters entry for plan=pro, got ${JSON.stringify(args.property_filters)}`,
-        );
-      }
-      return errors;
-    },
+    assertions: (args) => filterErrors(args, "plan", "pro"),
   },
   {
     name: "breakdown filtered by a visit-level dimension",
     prompt:
       "What are the top pages on example.com this month for visitors who arrived via the Organic Search channel?",
     expectedTool: "get_breakdown",
-    assertions: (args) => {
-      const errors: string[] = [];
-      if (args.dimension !== "event:page") {
-        errors.push(`Expected dimension "event:page", got "${args.dimension}"`);
-      }
-      const filters = args.property_filters;
-      const match = filters?.find(
-        (f) => f.property === "visit:channel" && (f.values ?? []).includes("Organic Search"),
-      );
-      if (!match) {
-        errors.push(
-          `Expected a property_filters entry for visit:channel=Organic Search, got ${JSON.stringify(args.property_filters)}`,
-        );
-      }
-      return errors;
-    },
+    assertions: (args) => [
+      ...dimensionErrors(args, "event:page"),
+      ...filterErrors(args, "visit:channel", "Organic Search"),
+    ],
   },
   {
     // From feedback PLAUSIBLE-MCP-V: an agent read conversion_rate, whose denominator is
@@ -279,22 +254,13 @@ export const cases: EvalCase[] = [
     prompt:
       "For the Purchase goal, what is the conversion rate of each entry page on example.com over the last 30 days?",
     expectedTool: "get_breakdown",
-    assertions: (args) => {
-      const errors: string[] = [];
-      if (args.dimension !== "visit:entry_page") {
-        errors.push(`Expected dimension "visit:entry_page", got "${args.dimension}"`);
-      }
-      if (!(args.goal ?? "").toLowerCase().includes("purchase")) {
-        errors.push(`Expected goal to contain "purchase", got "${args.goal}"`);
-      }
-      // Omitted metrics are fine: a goal breakdown defaults to group_conversion_rate.
-      const { metrics } = args;
-      if (metrics && !metrics.includes("group_conversion_rate")) {
-        errors.push(
-          `Expected metrics to include "group_conversion_rate", got ${JSON.stringify(metrics)}`,
-        );
-      }
-      return errors;
-    },
+    assertions: (args) => [
+      ...dimensionErrors(args, "visit:entry_page"),
+      ...errorUnless(
+        args.goal?.toLowerCase().includes("purchase"),
+        `Expected goal to contain "purchase", got "${args.goal}"`,
+      ),
+      ...metricErrors(args, "group_conversion_rate"),
+    ],
   },
 ];
