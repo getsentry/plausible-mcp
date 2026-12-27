@@ -1,7 +1,7 @@
-import * as Sentry from "@sentry/cloudflare";
 import type { ServerContext } from "@modelcontextprotocol/server";
 import { PlausibleApiError, PlausibleUnreachableError } from "./plausible.js";
 import { recordMcpClientInfo } from "./mcp-telemetry.js";
+import { sentrySdk } from "./sentry-sdk.js";
 
 export const TOOL_NAMES = [
   "get_timeseries",
@@ -50,12 +50,12 @@ interface ToolErrorInfo {
 export function reportToolError(cause: unknown, toolName: ToolName): ToolErrorInfo {
   const info = classifyToolError(cause, toolName);
   // Only the code: the message can echo user input, which must not reach /mcp spans.
-  Sentry.getActiveSpan()?.setAttribute("app.tool.error.code", info.code);
+  sentrySdk()?.getActiveSpan()?.setAttribute("app.tool.error.code", info.code);
   return info;
 }
 
 function countToolError(toolName: ToolName, kind: string, status?: number): void {
-  Sentry.metrics.count("mcp.tool.error", 1, {
+  sentrySdk()?.metrics.count("mcp.tool.error", 1, {
     attributes: {
       "mcp.tool.name": toolName,
       "error.kind": kind,
@@ -99,16 +99,16 @@ function classifyToolError(cause: unknown, toolName: ToolName): ToolErrorInfo {
   }
   if (cause instanceof PlausibleApiError) {
     countToolError(toolName, "plausible_api", cause.status);
-    if (cause.status >= 500) Sentry.captureException(cause);
+    if (cause.status >= 500) sentrySdk()?.captureException(cause);
     return classifyPlausibleApiError(cause);
   }
   if (cause instanceof PlausibleUnreachableError) {
     countToolError(toolName, "plausible_unreachable");
-    Sentry.captureException(cause);
+    sentrySdk()?.captureException(cause);
     return { code: "upstream_unavailable", message: cause.message, retryable: true };
   }
   countToolError(toolName, "unexpected");
-  Sentry.captureException(cause);
+  sentrySdk()?.captureException(cause);
   return { code: "internal", message: "An unexpected error occurred", retryable: false };
 }
 

@@ -28,7 +28,18 @@ import {
   type TrackedRoute,
 } from "./telemetry.js";
 import { landingHtml, landingSecurityPolicy } from "./landing.js";
+import { installSentrySdk } from "./sentry-sdk.js";
 import type { Env } from "./env.js";
+
+// Named members rather than the namespace, so the bundle drops the rest of the SDK.
+installSentrySdk({
+  captureException: Sentry.captureException,
+  captureFeedback: Sentry.captureFeedback,
+  getActiveSpan: Sentry.getActiveSpan,
+  metrics: Sentry.metrics,
+  withScope: Sentry.withScope,
+  wrapMcpServerWithSentry: Sentry.wrapMcpServerWithSentry,
+});
 
 const SECURITY_HEADERS = {
   "X-Frame-Options": "DENY",

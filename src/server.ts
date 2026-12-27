@@ -1,5 +1,5 @@
-import * as Sentry from "@sentry/cloudflare";
 import { McpServer } from "@modelcontextprotocol/server";
+import { sentrySdk } from "./sentry-sdk.js";
 import { registerAnalyticsView } from "./ui/resource.js";
 import { PlausibleClient } from "./plausible.js";
 import { register as registerTimeseries } from "./tools/get-timeseries.js";
@@ -65,28 +65,27 @@ SITE: site_id is a bare domain (e.g. "example.com"). If omitted, the server's de
 const hourlyPublic = { ttlMs: 3_600_000, cacheScope: "public" } as const;
 
 export function createServer(config: ServerConfig): McpServer {
-  const server = Sentry.wrapMcpServerWithSentry(
-    new McpServer(
-      {
-        name: "plausible-mcp",
-        version: "0.14.1",
-      },
-      {
-        instructions: SERVER_INSTRUCTIONS,
-        capabilities: { extensions: { "io.modelcontextprotocol/ui": {} } },
-        cacheHints: {
-          "prompts/list": hourlyPublic,
-          "resources/list": hourlyPublic,
-          "server/discover": hourlyPublic,
-          "tools/list": hourlyPublic,
-        },
-      },
-    ),
+  const mcpServer = new McpServer(
     {
-      recordInputs: config.recordToolIO ?? false,
-      recordOutputs: config.recordToolIO ?? false,
+      name: "plausible-mcp",
+      version: "0.14.1",
+    },
+    {
+      instructions: SERVER_INSTRUCTIONS,
+      capabilities: { extensions: { "io.modelcontextprotocol/ui": {} } },
+      cacheHints: {
+        "prompts/list": hourlyPublic,
+        "resources/list": hourlyPublic,
+        "server/discover": hourlyPublic,
+        "tools/list": hourlyPublic,
+      },
     },
   );
+  const server =
+    sentrySdk()?.wrapMcpServerWithSentry(mcpServer, {
+      recordInputs: config.recordToolIO ?? false,
+      recordOutputs: config.recordToolIO ?? false,
+    }) ?? mcpServer;
 
   const client = new PlausibleClient(config);
 

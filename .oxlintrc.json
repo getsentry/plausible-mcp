@@ -61,6 +61,24 @@
   },
   "overrides": [
     {
+      "files": ["src/**"],
+      "excludeFiles": ["src/worker.ts"],
+      "rules": {
+        "typescript/no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "@sentry/cloudflare",
+                "message": "STDIO would load the SDK on every start. Report through sentrySdk() in src/sentry-sdk.ts.",
+                "allowTypeImports": true
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "files": ["__tests__/**", "evals/**/*.spec.mjs"],
       "rules": { "max-lines-per-function": "off", "max-nested-callbacks": "off" }
     }
