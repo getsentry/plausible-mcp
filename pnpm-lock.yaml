@@ -4,11 +4,6 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
-overrides:
-  esbuild: '>=0.28.1'
-  '@hono/node-server': ^2.0.5
-  undici@>=7 <7.30.1: ^7.30.1
-
 importers:
 
   .:
@@ -45,14 +40,14 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(vitest@5.1.2)
       esbuild:
-        specifier: '>=0.28.1'
+        specifier: 0.28.2
         version: 0.28.2
       fast-check:
-        specifier: ^4.11.0
-        version: 4.11.0
+        specifier: ^5.0.1
+        version: 5.0.1
       openai:
         specifier: ^7.82.1
-        version: 7.82.1(ws@8.23.1)(zod@4.6.7)
+        version: 7.82.1(undici@8.13.1)(ws@8.23.1)(zod@4.6.7)
       oxfmt:
         specifier: 0.84.0
         version: 0.84.0
@@ -1366,9 +1361,9 @@ packages:
     resolution: {integrity: sha512-KfYbmpRm0VbLjEvVa9yGwCi9GI34xvi7A/HXYWQO65CSD2u3MczUJSuwXKFIxlGsgBQizV9q5J9NHj4VG0n+pA==}
     engines: {node: '>=12.0.0'}
 
-  fast-check@4.11.0:
-    resolution: {integrity: sha512-V4Uc238rhQOdQlc+Gz7JG6SGBtrWnWL8d/6RyiBeCMcNKMhF6DZ0KkAVHJSyNV5r4lA0PmIpZ6iRpTVoz4qjoA==}
-    engines: {node: '>=12.17.0'}
+  fast-check@5.0.1:
+    resolution: {integrity: sha512-QhqzI5HwDBlYie0+RelgFvb/M8vadSaq23nAGsVU8KDYrVAog+2xMJ7OOLLhQEsCR4hjQ+UMSNMXaBBnKjZ7fA==}
+    engines: {node: '>=22.12.0'}
 
   fdir@6.5.0:
     resolution: {integrity: sha512-tIbYtZbucOs0BRGqPJkshJUYdL+SDH7dVM8gjy+ERp3WAUjLEFJE+02kanyHtwjWOnwrKYBiwAmM0p4kLJAnXg==}
@@ -1528,7 +1523,7 @@ packages:
       '@smithy/hash-node': '>=4.3.0 <5'
       '@smithy/signature-v4': '>=5.4.0 <6'
       google-auth-library: '>=9.15.1 <12'
-      undici: ^7.30.1
+      undici: '>=5 <9'
       ws: ^8.21.0
       zod: ^3.25 || ^4.0
     peerDependenciesMeta:
@@ -1724,7 +1719,7 @@ packages:
     peerDependencies:
       '@types/node': ^20.19.0 || >=22.12.0
       '@vitejs/devtools': ^0.7.1 || ^0.8.0 || ^0.9.0
-      esbuild: '>=0.28.1'
+      esbuild: ^0.27.0 || ^0.28.0
       jiti: '>=1.21.0'
       less: ^4.0.0
       sass: ^1.70.0
@@ -2643,7 +2638,7 @@ snapshots:
 
   expect-type@1.4.0: {}
 
-  fast-check@4.11.0:
+  fast-check@5.0.1:
     dependencies:
       pure-rand: 8.4.2
 
@@ -2763,8 +2758,9 @@ snapshots:
 
   obug@3.0.0: {}
 
-  openai@7.82.1(ws@8.23.1)(zod@4.6.7):
+  openai@7.82.1(undici@8.13.1)(ws@8.23.1)(zod@4.6.7):
     optionalDependencies:
+      undici: 8.13.1
       ws: 8.23.1
       zod: 4.6.7
 

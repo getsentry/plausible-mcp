@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import {
   verifyCloudflareAccessJwt,
   clearCertsCache,
@@ -216,7 +216,7 @@ describe("verifyCloudflareAccessJwt", () => {
       "sub.sentry.io",
     );
     await fc.assert(
-      fc.asyncProperty(fc.stringMatching(/^[a-z0-9.@+-]{1,12}$/), domain, async (local, host) => {
+      fc.property(fc.stringMatching(/^[a-z0-9.@+-]{1,12}$/), domain, async (local, host) => {
         const email = `${local}@${host}`;
         const jwt = await signJwt(
           { alg: "RS256", kid: "test-kid" },

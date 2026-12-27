@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { connect, dataOf, errorOf, plausibleOk, type Harness } from "../harness.js";
 import { previousPeriod } from "../../src/tools/compare-periods.js";
 
@@ -106,7 +106,7 @@ describe("compare_periods", () => {
 
   it("gives an absolute change within half a cent of period_b - period_a, in whole cents", async () => {
     await fc.assert(
-      fc.asyncProperty(metric, metric, async (a, b) => {
+      fc.property(metric, metric, async (a, b) => {
         const { absolute } = await deltaFor(a, b);
         expect(absolute).toBeCloseTo(b - a, 2);
         expect(Math.round((absolute ?? Number.NaN) * 100) / 100).toBe(absolute);
@@ -117,7 +117,7 @@ describe("compare_periods", () => {
 
   it("gives the percent change relative to a nonzero period_a, within half a hundredth", async () => {
     await fc.assert(
-      fc.asyncProperty(nonZero, metric, async (a, b) => {
+      fc.property(nonZero, metric, async (a, b) => {
         const expected = ((b - a) / a) * 100;
         const actual = (await deltaFor(a, b)).percent ?? Number.NaN;
         // An exact half-cent can round to a float just beyond the decimal boundary.
@@ -131,7 +131,7 @@ describe("compare_periods", () => {
 
   it("gives no percent change from a zero period_a", async () => {
     await fc.assert(
-      fc.asyncProperty(metric, async (b) => {
+      fc.property(metric, async (b) => {
         expect((await deltaFor(0, b)).percent).toBeNull();
       }),
       { numRuns: 20 },
@@ -142,7 +142,7 @@ describe("compare_periods", () => {
     const side = fc.oneof(fc.constant(null), metric);
     const pair = fc.tuple(side, side).filter(([a, b]) => a === null || b === null);
     await fc.assert(
-      fc.asyncProperty(pair, async ([a, b]) => {
+      fc.property(pair, async ([a, b]) => {
         expect(await deltaFor(a, b)).toEqual({ absolute: null, percent: null });
       }),
       { numRuns: 20 },
@@ -163,11 +163,11 @@ describe("previousPeriod", () => {
     ).toBe("2025-10-29,2026-04-30");
   });
 
-  it("gives any whole-day period of N days a period of N days that ends the day before it", () => {
+  it("gives any whole-day period of N days a period of N days that ends the day before it", async () => {
     const day = fc
       .integer({ min: 0, max: 20_000 })
       .map((n) => new Date(Date.UTC(2000, 0, 1) + n * 86_400_000).toISOString().slice(0, 10));
-    fc.assert(
+    await fc.assert(
       fc.property(day, fc.integer({ min: 1, max: 400 }), (start, length) => {
         const end = new Date(Date.parse(start) + (length - 1) * 86_400_000)
           .toISOString()

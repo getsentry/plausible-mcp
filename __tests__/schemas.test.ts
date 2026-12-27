@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import {
   VALID_DIMENSIONS,
   PROPERTY_FILTER_OPERATORS,
@@ -52,8 +52,8 @@ describe("propertyFilterSchema", () => {
 });
 
 describe("buildPropertyFilters", () => {
-  it("builds the same filter from a bare name and from the event:props: target it produced", () => {
-    fc.assert(
+  it("builds the same filter from a bare name and from the event:props: target it produced", async () => {
+    await fc.assert(
       fc.property(fc.stringMatching(/^[a-z_]{1,20}$/), (name) => {
         const fromName = buildPropertyFilters([{ property: name, values: ["x"] }]);
         expect(fromName).toEqual([["is", `event:props:${name}`, ["x"]]]);

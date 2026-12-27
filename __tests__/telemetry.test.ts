@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { UnsupportedProtocolVersionError } from "@modelcontextprotocol/server";
 import {
   classifyMcpMethod,
@@ -15,9 +15,9 @@ import {
 } from "../src/telemetry.js";
 
 describe("classifyRoute", () => {
-  it("tracks exactly /mcp, /internal and the paths under them", () => {
+  it("tracks exactly /mcp, /internal and the paths under them", async () => {
     const segment = fc.constantFrom("mcp", "internal", "mcpx", "internalstuff", ".env", "foo", "");
-    fc.assert(
+    await fc.assert(
       fc.property(fc.array(segment, { minLength: 1, maxLength: 3 }), (segments) => {
         const tracked = segments[0] === "mcp" || segments[0] === "internal";
         expect(classifyRoute(`/${segments.join("/")}`)).toEqual(
@@ -88,12 +88,12 @@ describe("classifyMcpRequest", () => {
 // The worker classifies the Mcp-Method header with classifyMcpMethod and a legacy body with
 // classifyMcpRequest; both must give the same bounded values for any caller-sent name.
 describe("classifyMcpMethod", () => {
-  it("never echoes a method name it does not know, from a header or a body", () => {
+  it("never echoes a method name it does not know, from a header or a body", async () => {
     const method = fc.oneof(
       fc.string({ minLength: 1 }),
       fc.constantFrom("ping", "tools/call", "server/discover", "tools/list"),
     );
-    fc.assert(
+    await fc.assert(
       fc.property(method, (name) => {
         const fromHeader = classifyMcpMethod(name);
         expect(fromHeader.method).toBe(isKnownMcpMethod(name) ? name : "other");
@@ -119,7 +119,7 @@ describe("resolveClientFamily", () => {
     expect(resolveClientFamily("Java-http-client/21")).toBe("java");
   });
 
-  it("buckets any user agent into one of the documented families", () => {
+  it("buckets any user agent into one of the documented families", async () => {
     const families = [
       "claude-code",
       "cursor",
@@ -134,7 +134,7 @@ describe("resolveClientFamily", () => {
       "other",
       "unknown",
     ];
-    fc.assert(
+    await fc.assert(
       fc.property(fc.option(fc.string(), { nil: null }), (userAgent) => {
         expect(families).toContain(resolveClientFamily(userAgent));
       }),

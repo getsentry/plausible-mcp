@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { connect, CONVERSION_RATES_MEANING, dataOf, errorOf, type Harness } from "../harness.js";
 import type { PlausibleResult } from "../../src/plausible.js";
 
@@ -195,7 +195,7 @@ describe("get_breakdown paging", () => {
   // orders rows that order_by leaves tied differently on every request.
   it("walks every row exactly once, in a stable order, for any data and page size", async () => {
     await fc.assert(
-      fc.asyncProperty(dataset, fc.integer({ min: 1, max: 7 }), async (rows, limit) => {
+      fc.property(dataset, fc.integer({ min: 1, max: 7 }), async (rows, limit) => {
         h.reply((body) => {
           const keyOf = (row: { name: string; visitors: number }, field: string) =>
             field === "event:page" ? row.name : row.visitors;
@@ -229,7 +229,7 @@ describe("get_breakdown paging", () => {
   // different order on each request and pages skipped or repeated them.
   it("pages goals over a stable order however Plausible orders tied rows", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         dataset,
         fc.integer({ min: 1, max: 7 }),
         fc.integer({ min: 1, max: 2 ** 30 }),
