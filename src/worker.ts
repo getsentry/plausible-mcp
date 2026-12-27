@@ -106,6 +106,7 @@ const requestServerConfigSchema = z.object({
   defaultSiteId: z.string().optional(),
   recordToolIO: z.boolean(),
   allowSiteListing: z.boolean().optional(),
+  enableFeedbackTool: z.boolean(),
 });
 type RequestServerConfig = z.infer<typeof requestServerConfigSchema>;
 
@@ -133,10 +134,7 @@ const workerMcpHandler = createMcpHandler(
       throw new Error("Missing authenticated MCP server configuration.");
     }
 
-    return createServer({
-      ...serverConfig.data,
-      enableFeedbackTool: true,
-    });
+    return createServer(serverConfig.data);
   },
   {
     legacy: "stateless",
@@ -330,6 +328,7 @@ async function handleInternalMcp(request: Request, env: Env): Promise<Response> 
     // params and aggregate traffic numbers, not personal data. /mcp leaves this off:
     // that traffic is a third party's own data.
     recordToolIO: true,
+    enableFeedbackTool: Boolean(env.SENTRY_DSN),
     allowSiteListing: false,
   });
 
@@ -364,6 +363,7 @@ async function handleDirectMcp(request: Request, env: Env): Promise<Response> {
       baseUrl: env.PLAUSIBLE_BASE_URL,
       defaultSiteId: env.PLAUSIBLE_DEFAULT_SITE_ID,
       recordToolIO: false,
+      enableFeedbackTool: Boolean(env.SENTRY_DSN),
     });
     return await workerMcpHandler.fetch(request, { authInfo });
   } catch (error) {

@@ -111,7 +111,9 @@ describe("MCP Worker entry", () => {
 
   it("serves modern and legacy clients from the BYOK endpoint", async () => {
     const byok = { Authorization: "Bearer test-key-123" };
-    await workerClient("/mcp", byok, { modern: true }).use(async (modern) => {
+    const env = { ...WORKER_ENV, SENTRY_DSN: "https://public@sentry.example/1" };
+    const send = (request: Request) => workerFetch(request, env);
+    await workerClient("/mcp", byok, { modern: true, send }).use(async (modern) => {
       expect(modern.getProtocolEra()).toBe("modern");
       const { tools } = await modern.listTools();
       expect(tools).toHaveLength(9);
@@ -150,9 +152,18 @@ describe("MCP Worker entry", () => {
         ],
       });
     });
-    await workerClient("/mcp", byok).use(async (legacy) => {
+    await workerClient("/mcp", byok, { send }).use(async (legacy) => {
       expect(legacy.getProtocolEra()).toBe("legacy");
       expect((await legacy.listTools()).tools).toHaveLength(9);
+    });
+  });
+
+  // Without a DSN the report would be dropped after the agent got a feedback ID for it.
+  it("offers send_feedback only when Sentry can receive it", async () => {
+    await workerClient("/mcp", { Authorization: "Bearer test-key-123" }).use(async (client) => {
+      const names = (await client.listTools()).tools.map((tool) => tool.name);
+      expect(names).toHaveLength(8);
+      expect(names).not.toContain("send_feedback");
     });
   });
 });
