@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { PlausibleClient, PlausibleApiError, PlausibleUnreachableError } from "../src/plausible.js";
 import { dateRangeSchema } from "../src/schemas.js";
 import { z } from "zod";
@@ -39,7 +39,7 @@ describe("PlausibleClient", () => {
         .map(([a, b, o]) => `${a.slice(0, 19)}${o},${b.slice(0, 19)}${o}`),
     );
     await fc.assert(
-      fc.asyncProperty(range, async (dateRange) => {
+      fc.property(range, async (dateRange) => {
         expect(dateRangeSchema.safeParse(dateRange).success).toBe(true);
         mockFetch.mockReset();
         mockOk();
@@ -67,7 +67,7 @@ describe("PlausibleClient", () => {
     vi.useFakeTimers();
     try {
       await fc.assert(
-        fc.asyncProperty(
+        fc.property(
           fc.integer({ min: 1, max: 9999 }),
           fc.date({
             min: new Date("2020-01-01"),
@@ -133,7 +133,7 @@ describe("PlausibleClient", () => {
 
     it("reads delta-seconds and an HTTP-date for the same moment as the same wait", async () => {
       await fc.assert(
-        fc.asyncProperty(fc.integer({ min: 0, max: 7 * 86_400 }), async (seconds) => {
+        fc.property(fc.integer({ min: 0, max: 7 * 86_400 }), async (seconds) => {
           const date = new Date(Date.now() + seconds * 1000).toUTCString();
           expect(await retryAfterFor(String(seconds))).toBe(seconds);
           expect(await retryAfterFor(date)).toBe(seconds);
@@ -150,7 +150,7 @@ describe("PlausibleClient", () => {
         fc.stringMatching(/^[a-z0-9 .-]{1,12}$/).filter((value) => !/^\d+$/.test(value.trim())),
       );
       await fc.assert(
-        fc.asyncProperty(invalid, async (header) => {
+        fc.property(invalid, async (header) => {
           expect(await retryAfterFor(header)).toBeUndefined();
         }),
       );

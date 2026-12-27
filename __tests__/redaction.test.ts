@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import {
   anonymizeEventWithoutEmail,
   anonymizeSpanWithoutIdentity,
@@ -18,8 +18,8 @@ const identityField = fc.option(fc.constantFrom("", "user@sentry.io", "svc123.ac
 
 describe("anonymizeEventWithoutEmail", () => {
   // Regression (6e8e268): a service token has a username and no email, and was anonymized.
-  it("keeps the user and tool input exactly when the event has an email or a username", () => {
-    fc.assert(
+  it("keeps the user and tool input exactly when the event has an email or a username", async () => {
+    await fc.assert(
       fc.property(identityField, identityField, fc.boolean(), (email, username, hasUser) => {
         const user = { ip_address: "2a06:98c0::1", email, username };
         const data = {
@@ -58,7 +58,7 @@ describe("anonymizeEventWithoutEmail", () => {
     expect(authenticated.spans?.[0].data).toEqual({});
   });
 
-  it("filters every credential header, whatever its case, and keeps the others", () => {
+  it("filters every credential header, whatever its case, and keeps the others", async () => {
     const credential = fc
       .tuple(
         fc.constantFrom(
@@ -73,7 +73,7 @@ describe("anonymizeEventWithoutEmail", () => {
       )
       .map(([name, upper]) => (upper ? name.toUpperCase() : name));
     const other = fc.constantFrom("accept", "content-type", "mcp-method", "x-request-id");
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.dictionary(credential, fc.string()),
         fc.dictionary(other, fc.string()),
@@ -123,8 +123,8 @@ describe("stripRequestAttributes", () => {
     });
   });
 
-  it("cuts any URL at its first ? or #, and cutting again changes nothing", () => {
-    fc.assert(
+  it("cuts any URL at its first ? or #, and cutting again changes nothing", async () => {
+    await fc.assert(
       fc.property(fc.webUrl({ withQueryParameters: true, withFragments: true }), (url) => {
         const stripped = stripUrlQuery(url);
         expect(stripped).toBe(url.split(/[?#]/)[0]);
@@ -136,7 +136,7 @@ describe("stripRequestAttributes", () => {
 
   // Any caller-controlled attribute map: no header, user agent, title or query survives,
   // and stripping twice gives the same result as stripping once.
-  it("removes every caller-controlled request attribute from any attribute map", () => {
+  it("removes every caller-controlled request attribute from any attribute map", async () => {
     const key = fc.oneof(
       fc
         .constantFrom("http.request.header.", "http.response.header.", "HTTP.Request.Header.")
@@ -151,7 +151,7 @@ describe("stripRequestAttributes", () => {
       fc.string({ maxLength: 12 }),
     );
     const value = fc.oneof(fc.string(), fc.webUrl({ withQueryParameters: true }), fc.integer());
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.dictionary(key, value),
         fc.option(fc.webUrl({ withQueryParameters: true }), { nil: undefined }),
@@ -220,7 +220,7 @@ describe("sanitizeClientAttribute", () => {
 
   // Regression (044e330): truncation can end a value on an identity shape the full value did
   // not have, such as a 16-hex session id once letters after it are cut off.
-  it("returns at most 64 characters, and the same value when applied to its own output", () => {
+  it("returns at most 64 characters, and the same value when applied to its own output", async () => {
     const identityParts = fc.oneof(
       fc.string(),
       fc.emailAddress(),
@@ -233,7 +233,7 @@ describe("sanitizeClientAttribute", () => {
         .map((hex) => `-${hex}1`),
       fc.constantFrom(".com", ".internal", "/Users/ada", " ", "-", "@"),
     );
-    fc.assert(
+    await fc.assert(
       // A clean lead of 30-63 characters puts the 64-character cut inside the shaped tail.
       fc.property(
         fc.string({ unit: fc.constantFrom(..."abcxyz".split("")), minLength: 30, maxLength: 63 }),
@@ -250,8 +250,8 @@ describe("sanitizeClientAttribute", () => {
     );
   });
 
-  it("never stores an email address it was given, wherever it sits", () => {
-    fc.assert(
+  it("never stores an email address it was given, wherever it sits", async () => {
+    await fc.assert(
       fc.property(fc.string(), fc.emailAddress(), fc.string(), (before, email, after) => {
         expect(sanitizeClientAttribute(`${before}${email} ${after}`) ?? "").not.toContain(email);
       }),
@@ -279,8 +279,8 @@ describe("stripRequestAttributes (client identifiers)", () => {
 
 describe("anonymizeSpanWithoutIdentity", () => {
   // Regression (28c4150): a service token's segment span has user.username and no user.email.
-  it("drops user.* from a segment span exactly when it has no email or username", () => {
-    fc.assert(
+  it("drops user.* from a segment span exactly when it has no email or username", async () => {
+    await fc.assert(
       fc.property(identityField, identityField, fc.boolean(), (email, username, isSegment) => {
         const user = {
           "user.ip_address": "2a06:98c0::1",

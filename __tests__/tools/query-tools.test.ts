@@ -1,6 +1,6 @@
 // Behavior every query tool shares, checked once per tool through a real MCP client.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { connect, errorOf, plausibleError, QUERY_TOOLS, type Harness } from "../harness.js";
 
 let h: Harness;
@@ -155,7 +155,7 @@ describe.each(QUERY_TOOLS)("$name", ({ name, args }) => {
       metrics: fc.array(value, { minLength: 4, maxLength: 4 }),
     });
     await fc.assert(
-      fc.asyncProperty(fc.array(row, { maxLength: 8 }), async (rows) => {
+      fc.property(fc.array(row, { maxLength: 8 }), async (rows) => {
         h.reply(() => rows);
         const result = await h.call(name, args);
         expect(result.isError).toBeFalsy();

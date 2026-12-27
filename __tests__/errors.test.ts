@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import * as Sentry from "@sentry/cloudflare";
 import { PlausibleApiError, PlausibleUnreachableError } from "../src/plausible.js";
 import { reportToolError, toolErrorResult, UserFacingError } from "../src/errors.js";
@@ -108,7 +108,7 @@ describe("reportToolError", () => {
   // Regression (9b013ad): 402 is an account problem, not a bad query.
   it("classifies every status Plausible can answer with by the documented rules", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.integer({ min: 400, max: 599 }),
         fc.option(fc.string({ minLength: 1, maxLength: 40 }), { nil: undefined }),
         fc.option(fc.nat(86_400), { nil: undefined }),
@@ -188,8 +188,8 @@ describe("toolErrorResult", () => {
     fc.string().map((message) => new Error(message)),
   );
 
-  it("returns the readable message first and the same error as JSON second, for any error", () => {
-    fc.assert(
+  it("returns the readable message first and the same error as JSON second, for any error", async () => {
+    await fc.assert(
       fc.property(anyToolError, fc.boolean(), (error, offerFeedback) => {
         const info = reportToolError(error, toolName);
         const result = toolErrorResult(error, toolName, offerFeedback);
