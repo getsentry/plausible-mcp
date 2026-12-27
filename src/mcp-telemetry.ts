@@ -1,6 +1,7 @@
-import * as Sentry from "@sentry/cloudflare";
+import type * as Sentry from "@sentry/cloudflare";
 import { z } from "zod";
 import { sanitizeClientAttribute } from "./redaction.js";
+import { sentrySdk } from "./sentry-sdk.js";
 import { CLIENT_INFO_META_KEY, type ServerContext } from "@modelcontextprotocol/server";
 
 /** The client identity a modern request carries in its `_meta` envelope. */
@@ -35,7 +36,7 @@ function linkCallerTrace(span: Sentry.Span, ctx?: ServerContext) {
 
 /** Add modern per-request client identity to the active MCP span for trace debugging. */
 export function recordMcpClientInfo(ctx?: ServerContext): void {
-  const span = Sentry.getActiveSpan();
+  const span = sentrySdk()?.getActiveSpan();
   if (!span) return;
   linkCallerTrace(span, ctx);
   const clientInfo = optedInClientInfo(ctx);

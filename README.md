@@ -324,6 +324,7 @@ src/
 ├── plausible.ts          # PlausibleClient — standalone API client
 ├── schemas.ts            # Shared Zod schemas and filter helpers
 ├── errors.ts             # UserFacingError and tool-error reporting
+├── sentry-sdk.ts         # The Sentry SDK the Worker installs; STDIO never loads it
 ├── telemetry.ts          # Pure classifiers — route, MCP request kind, client family
 ├── mcp-telemetry.ts      # Records MCP client info onto the active span
 ├── redaction.ts          # Strips PII from Sentry events on the BYOK path

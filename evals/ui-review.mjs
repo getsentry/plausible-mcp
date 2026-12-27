@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import * as Sentry from "@sentry/cloudflare";
+import { installSentrySdk } from "../dist/sentry-sdk.js";
 import { createServer } from "../dist/server.js";
 import { build } from "esbuild";
 import { landingHtml } from "../dist/landing.js";
@@ -124,6 +126,7 @@ globalThis.fetch = (url, init) => {
     }),
   );
 };
+installSentrySdk(Sentry);
 const server = createServer({
   apiKey: "fixture-only",
   baseUrl: "https://fixture.invalid",

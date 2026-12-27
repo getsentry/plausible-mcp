@@ -1,9 +1,9 @@
 import { z } from "zod";
-import * as Sentry from "@sentry/cloudflare";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { appToolMeta } from "../ui/resource.js";
 import { TOOL_NAMES } from "../errors.js";
 import { recordMcpClientInfo } from "../mcp-telemetry.js";
+import { sentrySdk } from "../sentry-sdk.js";
 import { anonymizeEventWithoutEmail, scrubFeedbackText } from "../redaction.js";
 
 // Sentry truncates User Feedback messages beyond this length.
@@ -53,6 +53,8 @@ export function register(server: McpServer, apiKey: string) {
       }),
     },
     (args, ctx) => {
+      const sentry = sentrySdk();
+      if (!sentry) throw new Error("send_feedback needs the Sentry SDK installed.");
       recordMcpClientInfo(ctx);
       const header = args.tool_name
         ? `Task: ${args.task}\nTool: ${args.tool_name}`
@@ -61,12 +63,12 @@ export function register(server: McpServer, apiKey: string) {
         0,
         FEEDBACK_MAX_LENGTH,
       );
-      const feedbackId = Sentry.withScope((scope) => {
+      const feedbackId = sentry.withScope((scope) => {
         scope.addEventProcessor((event) => {
           anonymizeEventWithoutEmail(event);
           return event;
         });
-        return Sentry.captureFeedback({
+        return sentry.captureFeedback({
           message,
           source: "mcp_agent",
           tags: {

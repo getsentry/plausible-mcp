@@ -9,6 +9,7 @@ import { z } from "zod";
 import * as Sentry from "@sentry/cloudflare";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { createServer, type ServerConfig } from "../src/server.js";
+import { installSentrySdk } from "../src/sentry-sdk.js";
 import { queryResultOutputSchema } from "../src/schemas.js";
 import { sitesSchema, metadataSchema } from "../src/tools/discovery.js";
 import { advancedResult } from "../src/tools/query-stats.js";
@@ -17,6 +18,9 @@ import { comparePeriodsOutputSchema } from "../src/tools/compare-periods.js";
 import type { JsonObject, JsonValue } from "../src/json.js";
 import type { PlausibleQueryBody, PlausibleResult } from "../src/plausible.js";
 export { CONVERSION_RATES_MEANING } from "../src/schemas.js";
+
+// As worker.ts does at load.
+installSentrySdk(Sentry);
 
 interface PlausibleRequest {
   url: string;
