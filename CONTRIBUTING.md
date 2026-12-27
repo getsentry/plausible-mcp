@@ -56,11 +56,11 @@ The read-only report check exercises site discovery, goal and property metadata,
 
 ## Adding a New Tool
 
-1. Create `src/tools/your-tool.ts`, starting from the closest existing tool. A tool that queries Plausible exports `register(server, client, defaultSiteId?)` — copy `get-timeseries.ts`. A tool that does not needs no client, so it exports `register(server)` — copy `send-feedback.ts`.
+1. Create `src/tools/your-tool.ts`, starting from the closest existing tool. A tool that queries Plausible exports `register(server, client, defaultSiteId?, offerFeedback?)` and wraps its callback in `toolHandler`, which turns errors into the shared error result — copy `get-timeseries.ts`. A tool that does not query Plausible needs no client — copy `send-feedback.ts`.
 2. Declare an `outputSchema` and return `structuredContent` alongside the text block. Every tool does this; query-shaped results reuse `queryResultOutputSchema` and `buildQueryStructuredContent` from `src/schemas.ts`.
 3. Set `annotations` to describe what the tool really does. The query tools are read-only; `send_feedback` writes to Sentry, so it sets `readOnlyHint: false`.
-4. Register it in `src/server.ts`
-5. Add tests in `__tests__/tools/your-tool.test.ts` through the harness (see "Writing tests"). If the tool queries Plausible, add it to `QUERY_TOOLS` in `__tests__/harness.ts` so the shared checks run for it too.
+4. Register it in `src/server.ts`. If it queries Plausible, also add its name to `TOOL_NAMES` in `src/errors.ts`, which `toolHandler` and `send_feedback` accept.
+5. Add tests in `__tests__/tools/your-tool.test.ts` through the harness (see "Writing tests"), and add its output schema to `OUTPUT_SCHEMAS` in `__tests__/harness.ts`. If the tool queries Plausible, add it to `QUERY_TOOLS` in `__tests__/harness.ts` so the shared checks run for it too.
 6. Add an eval case in `evals/cases.ts`. Evals grade whether a model picks the right tool from a plain-language prompt, so this applies to tools a user would ask for in words — `send_feedback` has none.
 
 ## Running LLM Evals

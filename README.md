@@ -14,7 +14,7 @@ Built for teams that want to ask questions like:
 
 | Tool                | Description                                                                                                                                                                                                              |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `get_timeseries`    | Traffic and conversion metrics over time (daily/weekly/monthly)                                                                                                                                                          |
+| `get_timeseries`    | Traffic and conversion metrics over time (hourly/daily/weekly/monthly)                                                                                                                                                   |
 | `get_breakdown`     | Break down by page, source, country, device, browser, OS, UTM params                                                                                                                                                     |
 | `get_conversions`   | Goal conversion rates, optionally per-page                                                                                                                                                                               |
 | `compare_periods`   | Side-by-side comparison of two date ranges with absolute and % deltas, measured from `period_a` (the baseline) to `period_b`. Leave out `period_a` to compare with the period of the same length right before `period_b` |
@@ -149,7 +149,7 @@ The client discovers the OAuth endpoints automatically, sends you through Sentry
 
 ### Local (STDIO)
 
-If you prefer to run it locally, use Node.js 20 or newer:
+If you prefer to run it locally, build it with Node.js 22.13 or newer, which pnpm 11 needs. The built server runs on Node.js 20 or newer.
 
 ```bash
 git clone https://github.com/getsentry/plausible-mcp.git
@@ -190,6 +190,15 @@ Deploy your own instance:
 git clone https://github.com/getsentry/plausible-mcp.git
 cd plausible-mcp
 pnpm install
+```
+
+`wrangler.toml` holds Sentry's own deployment, so edit it before you deploy:
+
+- `account_id` and `routes`: use your Cloudflare account and hostname. To deploy to `workers.dev`, delete `routes`.
+- `LANDING_HOSTNAME` and `MCP_ALLOWED_HOSTNAMES`: use your Worker's hostname. The MCP endpoints reject any other `Host`.
+- `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD`, `ALLOWED_EMAIL_DOMAIN` and `ALLOWED_SERVICE_TOKEN_IDS`: set them for [`/internal`](#setting-up-the-internal-endpoint-cloudflare-access-managed-oauth), or delete them if you only need `/mcp`.
+
+```bash
 npx wrangler deploy
 ```
 
@@ -225,6 +234,7 @@ The Worker runs **no OAuth server** — Cloudflare Access is the authorization s
    - `CF_ACCESS_TEAM_DOMAIN` — `https://<team>.cloudflareaccess.com`, no trailing slash. Verifies the `Cf-Access-Jwt-Assertion` JWKS and issuer.
    - `CF_ACCESS_AUD` — the AUD tag you copied in step 1.
    - `ALLOWED_EMAIL_DOMAIN` — the email domain(s) allowed to sign in, comma-separated, `@` optional (default `sentry.io`). Enforced in code **in addition to** the Access policy in step 1, so set it to your own domain — otherwise every login is rejected.
+   - `ALLOWED_SERVICE_TOKEN_IDS` — optional Access service-token client IDs allowed on `/internal`, comma-separated. A service token has no email, so each one must be listed. Remove Sentry's entry.
    - `MCP_ALLOWED_HOSTNAMES` — comma-separated hostnames accepted by the MCP endpoints. Replace `plausible-mcp.sentry.dev` with your worker's hostname; keep the localhost entries if you use `wrangler dev`.
    - `MCP_ALLOWED_ORIGIN_HOSTNAMES` — comma-separated browser Origin hostnames allowed to call `/internal`. Non-browser clients do not send an `Origin` header.
 5. **Deploy** (`npx wrangler deploy`), then point an RFC 8707-capable MCP client at `https://<your-worker-host>/internal`.
@@ -249,6 +259,8 @@ The Worker runs **no OAuth server** — Cloudflare Access is the authorization s
 | `CF_ACCESS_AUD`                | Yes (Worker `/internal`)        | —                      | The Access application's Application Audience (AUD) tag — checked against the assertion's `aud`.                                                                                 |
 | `SENTRY_DSN`                   | No (Worker)                     | —                      | Sentry DSN for the Worker's own telemetry (`wrangler secret put SENTRY_DSN`). Unset disables Sentry — use your own DSN if you want telemetry on a self-hosted deployment.        |
 | `ALLOWED_EMAIL_DOMAIN`         | No (Worker `/internal`)         | `sentry.io`            | Comma-separated email domain(s) allowed to sign in to `/internal`. Set to your own domain when self-hosting.                                                                     |
+| `ALLOWED_SERVICE_TOKEN_IDS`    | No (Worker `/internal`)         | —                      | Comma-separated Access service-token client IDs allowed on `/internal`. Unset rejects every service token.                                                                       |
+| `LANDING_HOSTNAME`             | No (Worker)                     | —                      | Hostname whose root serves the installation page. Unset, the root answers 404.                                                                                                   |
 | `MCP_ALLOWED_HOSTNAMES`        | Yes (Worker)                    | —                      | Comma-separated hostname allowlist used to validate MCP `Host` headers.                                                                                                          |
 | `MCP_ALLOWED_ORIGIN_HOSTNAMES` | No (Worker `/internal`)         | —                      | Comma-separated browser Origin hostnames allowed to call `/internal`. A present Origin is rejected when the list is empty.                                                       |
 
@@ -323,6 +335,8 @@ src/
 ├── server.ts             # Creates McpServer, registers all tools
 ├── plausible.ts          # PlausibleClient — standalone API client
 ├── schemas.ts            # Shared Zod schemas and filter helpers
+├── stats-query.json      # Plausible's query schema, served as the query_stats reference
+├── json.ts               # Types for parsed JSON values
 ├── errors.ts             # UserFacingError and tool-error reporting
 ├── telemetry.ts          # Pure classifiers — route, MCP request kind, client family
 ├── mcp-telemetry.ts      # Records MCP client info onto the active span

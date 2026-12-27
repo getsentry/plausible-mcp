@@ -40,10 +40,10 @@ volume never enters dashboards. All attributes are low-cardinality:
 | `http.response.status_code` | Final status                            | `200`, `401`, `429`                                                                                                    |
 | `app.response.status_class` | Status bucket                           | `2xx`, `4xx`, `5xx`                                                                                                    |
 | `app.client.family`         | Bucketed client (see below)             | `claude-code`, `cursor`, `codex`, `mcp-remote`, `claude`, `openai`, `python`, `node`, `go`, `java`, `other`, `unknown` |
-| `mcp.method.name`           | Protocol method from a fixed allow-list | `server/discover`, `initialize`, `tools/call`, `other`, `unknown`                                                      |
+| `mcp.method.name`           | Protocol method from a fixed allow-list | `server/discover`, `initialize`, `tools/call`, `batch`, `other`, `unknown`                                             |
 | `app.mcp.request.kind`      | Bounded request classification          | `heartbeat`, `tool_call`, `control`, `unknown`                                                                         |
 
-### Metric: `mcp.tool.error` (counter, one per failed tool call)
+### Metric: `mcp.tool.error` (counter, one per failed call of a Plausible tool)
 
 Tool failures are returned to MCP clients as `isError: true` inside a successful JSON-RPC
 response, so the outer HTTP status is normally 200. This counter preserves visibility without
@@ -55,7 +55,8 @@ turning expected caller failures into exception issues:
 | `error.kind`                | Bounded failure category          | `user_input`, `plausible_api`, `plausible_unreachable`, `unexpected` |
 | `http.response.status_code` | Plausible status, when applicable | `400`, `401`, `429`, `503`                                           |
 
-Unexpected failures and Plausible 5xx responses are also captured as exceptions. User input
+Unexpected failures, Plausible 5xx responses and failures to reach Plausible are also captured
+as exceptions. User input
 failures and Plausible 4xx responses remain visible through this metric only.
 
 The `mcp.server` span of a failed tool call also gets `app.tool.error.code`, set to the `code`
@@ -64,7 +65,7 @@ that the client receives: `invalid_input`, `unauthorized`, `rate_limited`,
 use `error.type` for this: the Sentry SDK sets it to `tool_error` on every failed tool call. The
 error message is not recorded on the span, because it can contain user input. Arguments that
 the input schema rejects fail before the tool runs, so their spans have
-`mcp.tool.result.is_error` but no `app.tool.error.code`.
+`mcp.tool.result.is_error` but no `app.tool.error.code`, and `mcp.tool.error` does not count them.
 
 ### Span attributes (stamped on the root `http.server` span, tracked routes only)
 
