@@ -120,4 +120,6 @@ Releases are automated with [craft](https://github.com/getsentry/craft). **Don't
 
 5. For a release that changes `src/ui`, open one tool result in Claude.ai in the light theme and in the dark theme after the deploy. Compare it with the CI screenshots. If it is different, roll back.
 
+If the Release workflow fails because the release branch already exists, an earlier publish request for that version was never accepted. Check that the `release/X.Y.Z` branch holds only craft's version bump, close its issue in [getsentry/publish](https://github.com/getsentry/publish/issues), delete the branch, and run **Release** again.
+
 To redeploy or roll back, run the **Deploy** workflow by hand with a release tag. This works only for tags that contain `bin/deploy-worker.sh`. `pnpm run deploy:worker` does the same deploy from a local checkout. Use `pnpm run`: `pnpm deploy` is a built-in pnpm command, not this script.
